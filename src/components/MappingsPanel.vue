@@ -108,10 +108,6 @@ async function share(id:string,channel:ShareChannel,action:'open'|'copy',ip=''){
 .path-row { margin-top:7px; }
 .mapping summary small { display:inline; margin-left:8px; }
 .share-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; margin-top:10px; }
-.lan-setting { display:flex; align-items:center; justify-content:flex-start; flex-wrap:wrap; gap:4px 12px; }
-.lan-toggle { display:inline-flex; align-items:center; justify-content:flex-start; gap:8px; min-height:36px; cursor:pointer; }
-.lan-toggle input { width:16px; height:16px; flex:0 0 16px; margin:0; padding:0; accent-color:var(--accent); }
-.lan-hint { color:var(--secondary); font-size:12px; font-weight:400; }
 .local-ip-picker { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:0 0 12px; padding:8px 12px; border-radius:7px; background:var(--muted); }
 .local-ip-picker button { min-height:36px; padding:6px 10px; }
 </style>

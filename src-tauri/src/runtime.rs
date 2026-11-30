@@ -100,7 +100,9 @@ impl Runtime {
     ) -> Result<(), String> {
         self.stop().await?;
         c.validate()?;
-        let bind = if c.mappings.iter().any(|m| m.enabled && m.allow_lan) {
+        let bind = if c.mappings.iter().any(|m| m.enabled && m.allow_lan)
+            || c.apps.iter().any(|a| a.enabled && a.allow_lan)
+        {
             "0.0.0.0"
         } else {
             "127.0.0.1"

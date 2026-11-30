@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {ref,shallowRef,onMounted,onUnmounted,computed} from 'vue'
-import {LayoutDashboard,FolderOpen,ShieldCheck,Settings,KeyRound,FileCode,ScrollText} from 'lucide-vue-next'
+import {LayoutDashboard,FolderOpen,Network,ShieldCheck,Settings,KeyRound,FileCode,ScrollText} from 'lucide-vue-next'
 import AccessProtectionPanel from './components/AccessProtectionPanel.vue'
 import appIcon from '../src-tauri/icons/mac-tunnel.svg'
 import {defaults,type Config,type KeyInfo,type RuntimeStatus} from './types'
 import {call,native,openAddress} from './api'
 import ConnectionPanel from './components/ConnectionPanel.vue'
 import MappingsPanel from './components/MappingsPanel.vue'
+import AppsPanel from './components/AppsPanel.vue'
 import KeysPanel from './components/KeysPanel.vue'
 import DeploymentPanel from './components/DeploymentPanel.vue'
 import AppToast from './components/AppToast.vue'
@@ -20,6 +21,14 @@ const tab=ref('概览'),busy=ref(false),dark=ref(false),ready=ref(!native)
 const saved=shallowRef<Config>(structuredClone(defaults))
 const dirty=computed(()=>JSON.stringify(saved.value)!==JSON.stringify(config.value))
 const hasFolders=computed(()=>config.value.mappings.some(m=>m.enabled&&m.localPath.trim()))
+const enabledApps=computed(()=>saved.value.apps.filter(a=>a.enabled).length)
+// 端口映射同样由本地网关提供服务，只配置端口也应能启动。
+const hasShares=computed(()=>hasFolders.value||config.value.apps.some(a=>a.enabled))
+const shareSummary=computed(()=>{
+  const folders=saved.value.mappings.filter(m=>m.enabled).length
+  const parts=[folders?`${folders} 个目录`:'',enabledApps.value?`${enabledApps.value} 个端口`:''].filter(Boolean)
+  return parts.length?`${parts.join('、')}已启用`:'尚未启用任何内容'
+})
 const saveLabel=computed(()=>busy.value?'处理中…':state.value.local?'保存并停止共享':'保存配置')
 const restart=ref(false)
 const checkingPublic=ref(false)
@@ -27,7 +36,7 @@ async function checkPublic(){if(checkingPublic.value||busy.value)return;checking
 const state=ref<RuntimeStatus>({local:false,tunnel:'停止',public:'未检查',publicCheckedAt:null,logs:[]})
 const tunnelActive=computed(()=>['连接中','重连中','重连等待','SSH进程运行中'].includes(state.value.tunnel))
 const publicChecked=computed(()=>state.value.publicCheckedAt?new Date(state.value.publicCheckedAt*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'尚未验证')
-const nav=[['概览',LayoutDashboard],['目录映射',FolderOpen],['访问保护',ShieldCheck],['连接配置',Settings],['密钥管理',KeyRound],['部署助手',FileCode],['运行日志',ScrollText]] as const
+const nav=[['概览',LayoutDashboard],['目录映射',FolderOpen],['端口映射',Network],['访问保护',ShieldCheck],['连接配置',Settings],['密钥管理',KeyRound],['部署助手',FileCode],['运行日志',ScrollText]] as const
 async function refreshKeys(created?:KeyInfo){try{keys.value=await call('list_keys');if(created)config.value.keyId=created.id;else if(!config.value.keyId&&keys.value.length===1)config.value.keyId=keys.value[0]!.id}catch(e){show(String(e))}}
 async function action(name:string,label:string){if(busy.value)return;busy.value=true;try{await call(name);show(label,'success')}catch(e){show(String(e))}finally{await poll();busy.value=false}}
 async function persistConfig(){const snapshot:Config=JSON.parse(JSON.stringify(config.value));await call('save_config',{config:snapshot});saved.value=snapshot}
@@ -70,9 +79,9 @@ onUnmounted(()=>clearInterval(timer))
           <section class="panel service-flow" aria-label="共享步骤" :aria-busy="busy">
             <article class="service-step"><span class="step-index" aria-hidden="true">01</span><div>
               <h2>本地服务 <span class="service-status" :class="`tone-${state.local?'success':'neutral'}`">{{state.local?'运行中':'未启动'}}</span></h2>
-              <p class="muted" role="status">{{phase==='saving'?'正在保存配置…':phase==='starting'?'正在启动本地服务…':state.local?(dirty?'目前仍使用已保存的设置。':`${saved.mappings.filter(m=>m.enabled).length} 个目录已启用`):!hasFolders?'先选择至少一个要共享的目录。':restart?'配置已保存，可重新启动本地服务。':'启动后可在本机浏览共享目录。'}}</p>
+              <p class="muted" role="status">{{phase==='saving'?'正在保存配置…':phase==='starting'?'正在启动本地服务…':state.local?(dirty?'目前仍使用已保存的设置。':shareSummary):!hasShares?'先选择至少一个要共享的目录，或添加一个端口映射。':restart?'配置已保存，可重新启动本地服务。':'启动后可在本机浏览共享目录。'}}</p>
             </div><div class="row service-actions">
-              <button v-if="!state.local&&!hasFolders" class="primary" @click="navigate('目录映射')">添加共享目录</button>
+              <button v-if="!state.local&&!hasShares" class="primary" @click="navigate('目录映射')">添加共享目录</button>
               <button v-else-if="!state.local" class="primary" :disabled="busy||!ready" @click="startLocal">{{restart&&!dirty&&!busy?'重新启动本地服务':startLabel}}</button>
               <template v-else><a :href="localUrl" @click.prevent="openLocal">打开本机入口 ↗</a><button v-if="dirty" :disabled="busy" @click="save">{{saveLabel}}</button><button class="danger" :disabled="busy" @click="action('stop_all','共享已停止')">停止共享</button></template>
             </div></article>
@@ -89,10 +98,11 @@ onUnmounted(()=>clearInterval(timer))
               <p class="muted">{{state.publicCheckedAt?`上次验证：${publicChecked}`:'隧道连接后自动验证，结果不代表持续可达。'}}</p>
             </div><button v-if="state.local&&state.tunnel==='SSH进程运行中'" :disabled="checkingPublic||busy" :aria-busy="checkingPublic" title="每 10 分钟自动验证一次；也可立即手动验证" @click="checkPublic">{{checkingPublic?'正在验证…':'验证公网'}}</button></article>
           </section>
-          <details class="panel sharing-help"><summary>首次使用与访问说明</summary><p class="muted">添加目录后，请在访问保护设置管理员认证；普通入口和原链接均需管理员认证。打开本机入口后，可在浏览器文件工作台分享文件、管理分享列表。局域网只读访问需为目录开启授权；公网访问还需服务器授权和主机指纹核对。</p><button @click="navigate('访问保护')">设置访问认证</button><button @click="navigate('部署助手')">查看部署助手</button></details>
+          <details class="panel sharing-help"><summary>首次使用与访问说明</summary><p class="muted">添加目录或端口映射后，请在访问保护设置管理员认证；普通入口和原链接均需管理员认证。打开本机入口后，可在浏览器文件工作台分享文件、管理分享列表。局域网只读访问需为目录开启授权；公网访问还需服务器授权和主机指纹核对。</p><button @click="navigate('访问保护')">设置访问认证</button><button @click="navigate('部署助手')">查看部署助手</button></details>
         </div>
-        <ConnectionPanel v-else-if="tab==='连接配置'" :config="config" :keys="keys" :dirty="dirty" :busy="busy||!ready" :running="state.local" :restart="restart&&hasFolders" :save-label="saveLabel" @save="save" @start="startLocal" @keys="navigate('密钥管理')" @deploy="navigate('部署助手')"/>
-        <MappingsPanel v-else-if="tab==='目录映射'" :config="config" :saved="saved" :state="state" :dirty="dirty" :busy="busy||!ready" :restart="restart&&hasFolders" :save-label="saveLabel" @save="save" @start="startLocal" @error="show($event)"/>
+        <ConnectionPanel v-else-if="tab==='连接配置'" :config="config" :keys="keys" :dirty="dirty" :busy="busy||!ready" :running="state.local" :restart="restart&&hasShares" :save-label="saveLabel" @save="save" @start="startLocal" @keys="navigate('密钥管理')" @deploy="navigate('部署助手')"/>
+        <MappingsPanel v-else-if="tab==='目录映射'" :config="config" :saved="saved" :state="state" :dirty="dirty" :busy="busy||!ready" :restart="restart&&hasShares" :save-label="saveLabel" @save="save" @start="startLocal" @error="show($event)"/>
+        <AppsPanel v-else-if="tab==='端口映射'" :config="config" :saved="saved" :state="state" :dirty="dirty" :busy="busy||!ready" :restart="restart&&hasShares" :save-label="saveLabel" @save="save" @start="startLocal" @error="show($event)"/>
         <AccessProtectionPanel v-else-if="tab==='访问保护'" />
         <KeysPanel v-else-if="tab==='密钥管理'" :keys="keys" @refresh="refreshKeys" @error="show($event)"/>
         <DeploymentPanel v-else-if="tab==='部署助手'" :config="config" @error="show($event)"/>

@@ -24,6 +24,8 @@
 
 ## 当前已实现的主体功能
 
+- 端口映射（2026-11-30，待独立审查）：`{basePath}/_app/{route}/` 反代到 `127.0.0.1:{localPort}`，复用单条 `-R` 与现有 nginx 配置；`Config.apps` 最多20条，目标端口只从配置取（禁止等于 `localPort`、禁止 `_app`/`_share`/`_health` 路由），`validate_edit` 禁止把目录改名为 `_app`。请求剥离 `Authorization` 与 `suixiang_*`/`share_*` Cookie，`Host` 改写为回环、补 `X-Forwarded-*`；响应改写 `Location` 与 `Set-Cookie` Path，状态/头/体流式直通且默认 `no-store`/`nosniff` 不套用；Admin scope 认证 + LAN 开关 + revision 复核；WebSocket 返回501，连不上502脱敏。界面：导航「端口映射」（`AppsPanel.vue` + `utils/appLinks.ts`）支持增删改、启用/局域网开关、打开与复制地址、`check_port` 本机探测，前端预校验冲突并禁用保存；概览启动条件已由「只看目录」改为「目录或端口」。Rust156串行（新增17项）、Bun81、build含typecheck、fmt通过；亮暗主题无头截图核对。分享（Task3）：`PortMapping.accessKey`（24–128位URL安全字符，空=仅管理员）+`expiresAt`；`?k=` 校验后302去掉密钥并下发 `suixiang_app_{id}`（Path=该应用前缀、HttpOnly、SameSite=Lax、https补Secure），常量时间比较，`suixiang_*` 与 `?k=` 转发前剥离；判定顺序为「先票据后管理员」，避免向分享访客抛 Basic 挑战，错误/过期403，未带票据回落管理员；清空密钥即撤销。绝对路径应用若在 nginx 改写公开路径，需同 location 加 `proxy_cookie_path` 与 `proxy_redirect`（已实测），否则子资源403。**未做 `_app` 入口列表、无真机/公网/LAN 验收、未安装增版**；应用需支持子路径部署，否则绝对路径资源404。详见docs/port-mapping-task1.md。
+
 - 紧凑浏览器工作台（2026-11-30）：顶部功能区收敛，风险提示折叠；分享列表前端分页10/20/50、搜索筛选回页、删除夹页及本地YYYY-MM-DD HH:mm时间；文件页分享此目录置于标题。Ego TaskSpace4/p1真实23条记录回环、390亮色/桌面亮暗无横溢出，Bun75/668、Rust138、build/typecheck/fmt/diff通过。空间finish、fixture正常清理，未安装增版；详见docs/compact-browser-workspace-acceptance.md。
 
 - 2026-11-30复制专项：Web分享复制在Clipboard API缺失/拒绝时增加模态输入内兼容copy，仅成功返回才提示成功，失败保留手动复制。Ego空间3/p1真实非安全HTTP无Clipboard API点击→Meta+V粘贴匹配（生产脚本+模拟数据）；Bun72/648、build含typecheck、相关Rust12通过。未安装增版，用户当前0.1.11保留；详见docs/clipboard-copy-fix.md。

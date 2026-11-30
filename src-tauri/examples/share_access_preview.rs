@@ -9,6 +9,8 @@ mod access_auth;
 #[cfg(test)]
 #[path = "../src/access_auth_tests.rs"]
 mod access_auth_tests;
+#[path = "../src/app_proxy.rs"]
+mod app_proxy;
 #[path = "../src/auth_page.rs"]
 mod auth_page;
 #[path = "../src/config.rs"]

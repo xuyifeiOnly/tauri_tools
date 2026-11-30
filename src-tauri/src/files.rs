@@ -112,6 +112,10 @@ pub(crate) fn html(body: String, head: bool) -> Response {
     r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
     r
 }
+/// 测试与验收 fixture 的便捷构造：用默认 ShareManagement 建路由。
+/// 桌面运行时只走 `router_with_management`（需要注入真实实例），
+/// 因此非 test 构建下这层包装没有调用者，属于预期而非遗留代码。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn router(c: Config, instance: String, access: Arc<AccessStore>) -> Router {
     let management = crate::share_management::ShareManagement::new(c.clone(), access.clone());
     router_with_management(c, instance, access, management)
@@ -174,6 +178,47 @@ async fn deliver_context(
         ""
     };
     let local = raw.strip_prefix(prefix).unwrap_or(raw);
+    // Port mappings keep their own namespace and their own response headers: a
+    // proxied app must not inherit the gateway's no-store/nosniff defaults.
+    if let Some((route, rest)) = crate::app_proxy::split(local) {
+        if let Some(app) = c.apps.iter().find(|a| a.enabled && a.route == route) {
+            let lan = r
+                .extensions()
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                .is_none_or(|p| !p.0.ip().is_loopback());
+            if lan && !app.allow_lan {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            // Owned: the request is borrowed mutably by authorize() below.
+            let public_prefix = raw[..raw.len() - rest.len()].to_string();
+            let rest = rest.to_string();
+            // A shared app must never answer with a Basic challenge: the ticket is
+            // checked first so a visitor is never prompted for administrator
+            // credentials that were deliberately not handed out.
+            match crate::app_proxy::share_ticket(app, &mut r, &public_prefix, access_auth::now()) {
+                crate::app_proxy::ShareTicket::Admitted => {
+                    return crate::app_proxy::forward(app, &public_prefix, &rest, r).await;
+                }
+                crate::app_proxy::ShareTicket::Issued(response)
+                | crate::app_proxy::ShareTicket::Rejected(response) => return response,
+                crate::app_proxy::ShareTicket::Fallback => {}
+            }
+            let grant = auth
+                .authorize(c, &mut r, AuthScope::Admin, &access_auth::now)
+                .await;
+            return match grant {
+                Ok(grant) => {
+                    let response = crate::app_proxy::forward(app, &public_prefix, &rest, r).await;
+                    if grant.is_current(&state.2, access_auth::now()) {
+                        response
+                    } else {
+                        access_auth::AuthFailure::Unauthorized.response(&AuthScope::Admin)
+                    }
+                }
+                Err(response) => response,
+            };
+        }
+    }
     let sharing = crate::config::ensure_share_route_available(c).is_ok()
         && !health
         && raw != c.base_path

@@ -1,4 +1,7 @@
 //! Isolated, loopback-only UI fixture: cargo run --example markdown_preview
+// 与 share_access_preview 一致：按 #[path] 引入生产模块，只用到其中一部分，
+// 未用到的实现不应算作告警。
+#![allow(dead_code)]
 #[path = "../src/access.rs"]
 mod access;
 #[path = "../src/access_auth.rs"]
@@ -6,6 +9,8 @@ mod access_auth;
 #[cfg(test)]
 #[path = "../src/access_auth_tests.rs"]
 mod access_auth_tests;
+#[path = "../src/app_proxy.rs"]
+mod app_proxy;
 #[path = "../src/auth_page.rs"]
 mod auth_page;
 #[path = "../src/config.rs"]

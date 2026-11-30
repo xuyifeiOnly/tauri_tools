@@ -7,6 +7,7 @@ mod access_commands;
 mod access_commands_tests;
 #[cfg(test)]
 mod access_tests;
+mod app_proxy;
 mod auth_page;
 mod browser;
 mod config;
@@ -68,6 +69,22 @@ fn list_directory(s: State<AppState>, id: String, relative: String) -> Result<Ve
 fn lan_addresses() -> Result<Vec<String>> {
     browser::lan_addresses()
 }
+/// 探测本机端口是否有服务在监听。只连回环地址，不接受任意主机：
+/// 界面上用它区分「本机应用没启动（502）」和「映射配置有问题」。
+#[tauri::command]
+async fn check_port(port: u16) -> Result<bool> {
+    if port < 1024 {
+        return Err("端口须 ≥1024".into());
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    Ok(tokio::time::timeout(
+        std::time::Duration::from_millis(700),
+        tokio::net::TcpStream::connect(addr),
+    )
+    .await
+    .map(|result| result.is_ok())
+    .unwrap_or(false))
+}
 #[tauri::command]
 fn open_url(url: String) -> Result<()> {
     let parsed = reqwest::Url::parse(&url).map_err(|_| "地址不合法")?;
@@ -118,6 +135,16 @@ async fn persist_config(s: &AppState, config: &mut Config) -> Result<()> {
     config::save(&s.data.join("config.json"), config)?;
     *s.config.lock().unwrap() = config.clone();
     Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn check_port_reports_listening_service() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    assert!(check_port(port).await.unwrap());
+    // 低于 1024 的端口在客户端就被拒绝，不做探测。
+    assert!(check_port(80).await.is_err());
 }
 
 #[cfg(test)]
@@ -384,6 +411,7 @@ pub fn run() {
             load_config,
             list_directory,
             lan_addresses,
+            check_port,
             open_url,
             save_config,
             set_password,

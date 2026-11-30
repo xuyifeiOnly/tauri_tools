@@ -1,6 +1,6 @@
 [package]
 name = "mac-tunnel"
-version = "0.1.12"
+version = "0.1.14"
 edition = "2021"
 
 [lib]
@@ -35,7 +35,7 @@ argon2 = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 tauri-plugin-autostart = "2.7.0"
 
 [dev-dependencies]

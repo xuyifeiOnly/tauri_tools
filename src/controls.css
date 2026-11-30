@@ -14,3 +14,9 @@
 .app input::placeholder { color:var(--secondary); opacity:1; }
 .app { color-scheme:light; }
 .app.dark { color-scheme:dark; }
+/* 目录映射与端口映射共用的「允许局域网访问」开关。放在这里而不是各自 scoped，
+   否则全局 input 尺寸会把复选框撑满，且两处样式容易漂移。 */
+.lan-setting { display:flex; align-items:center; justify-content:flex-start; flex-wrap:wrap; gap:4px 12px; }
+.lan-toggle { display:inline-flex; align-items:center; justify-content:flex-start; gap:8px; min-height:36px; cursor:pointer; }
+.lan-toggle input { width:16px; height:16px; flex:0 0 16px; margin:0; padding:0; accent-color:var(--accent); }
+.lan-hint { color:var(--secondary); font-size:12px; font-weight:400; }
