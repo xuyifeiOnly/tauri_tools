@@ -1,5 +1,7 @@
 /* Override host browser button defaults, including macOS forced button fills. */
-.app button { appearance: none; -webkit-appearance: none; background-color: var(--surface); color: var(--text); }
+/* Switch foreground/background together: a background-only theme transition
+   briefly leaves dark-mode text on the previous light-mode fill. */
+.app button { appearance: none; -webkit-appearance: none; background-color: var(--surface); color: var(--text); transition: none; }
 .app nav button { background-color: transparent; }
 .app nav button.selected { background-color: var(--muted); color: var(--accent); }
 .app button.primary { background-color: var(--accent); border-color: var(--accent); color: #fff; }

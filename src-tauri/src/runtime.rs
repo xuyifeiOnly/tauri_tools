@@ -34,6 +34,8 @@ pub struct Status {
 }
 pub struct Runtime {
     pub file: Option<JoinHandle<()>>,
+    file_stop: Option<tokio::sync::watch::Sender<bool>>,
+    pub(crate) management: Option<crate::share_management::ShareManagement>,
     tunnel: Option<JoinHandle<Result<(), String>>>,
     tunnel_stop: Option<oneshot::Sender<()>>,
     public_check: Option<mpsc::Sender<oneshot::Sender<bool>>>,
@@ -44,6 +46,8 @@ impl Default for Runtime {
     fn default() -> Self {
         Self {
             file: None,
+            file_stop: None,
+            management: None,
             tunnel: None,
             tunnel_stop: None,
             public_check: None,
@@ -69,7 +73,19 @@ impl Runtime {
         Ok(())
     }
     pub async fn stop(&mut self) -> Result<(), String> {
+        // Close admission BEFORE any await. Keep the handle until drain completes
+        // so cancellation of stop cannot lose the outstanding worker leases.
+        if let Some(management) = &self.management {
+            management.close();
+        }
         let result = self.stop_tunnel().await;
+        if let Some(management) = &self.management {
+            management.shutdown().await;
+        }
+        self.management = None;
+        if let Some(stop) = self.file_stop.take() {
+            let _ = stop.send(true);
+        }
         if let Some(f) = self.file.take() {
             f.abort();
             let _ = f.await;
@@ -77,7 +93,11 @@ impl Runtime {
         self.status.lock().unwrap().local = false;
         result
     }
-    pub async fn start(&mut self, c: Config) -> Result<(), String> {
+    pub async fn start_with_access(
+        &mut self,
+        c: Config,
+        access: Arc<crate::access::AccessStore>,
+    ) -> Result<(), String> {
         self.stop().await?;
         c.validate()?;
         let bind = if c.mappings.iter().any(|m| m.enabled && m.allow_lan) {
@@ -88,7 +108,27 @@ impl Runtime {
         let listener = tokio::net::TcpListener::bind((bind, c.local_port))
             .await
             .map_err(|e| format!("本地端口无法监听：{e}"))?;
-        let app = crate::files::router(c, self.instance.clone());
+        let (stop, cancelled) = tokio::sync::watch::channel(false);
+        self.file_stop = Some(stop);
+        let management = crate::share_management::ShareManagement::new(c.clone(), access.clone());
+        self.management = Some(management.clone());
+        let app = crate::files::router_with_management(c, self.instance.clone(), access, management).layer(
+            axum::middleware::from_fn(move |request, next: axum::middleware::Next| {
+                let mut cancelled = cancelled.clone();
+                async move {
+                    tokio::select! {
+                        biased;
+                        _ = async {
+                            if !*cancelled.borrow() { let _ = cancelled.changed().await; }
+                        } => {
+                            use axum::response::IntoResponse;
+                            (axum::http::StatusCode::SERVICE_UNAVAILABLE, "共享服务已停止").into_response()
+                        }
+                        response = next.run(request) => response,
+                    }
+                }
+            }),
+        );
         let status = self.status.clone();
         self.file = Some(tokio::spawn(async move {
             let _ = axum::serve(
@@ -292,6 +332,12 @@ impl Runtime {
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
+        if let Some(management) = &self.management {
+            management.close();
+        }
+        if let Some(stop) = self.file_stop.take() {
+            let _ = stop.send(true);
+        }
         if let Some(stop) = self.tunnel_stop.take() {
             let _ = stop.send(());
         }
@@ -544,7 +590,10 @@ mod tests {
         let mut c = Config::default();
         c.local_port = port;
         let mut runtime = Runtime::default();
-        runtime.start(c).await.unwrap();
+        runtime
+            .start_with_access(c, crate::access_auth_tests::trusted_fixture().await)
+            .await
+            .unwrap();
         runtime.stop().await.unwrap();
         let _rebound = tokio::net::TcpListener::bind(("127.0.0.1", port))
             .await
@@ -571,7 +620,10 @@ mod tests {
         let mut c = Config::default();
         c.local_port = listener.local_addr().unwrap().port();
         let mut runtime = Runtime::default();
-        assert!(runtime.start(c).await.is_err());
+        assert!(runtime
+            .start_with_access(c, crate::access_auth_tests::trusted_fixture().await)
+            .await
+            .is_err());
         assert!(!runtime.status.lock().unwrap().local);
         assert!(runtime
             .connect(Config::default(), PathBuf::new())

@@ -75,6 +75,10 @@ jobs:
         if: matrix.platform == 'windows-latest'
         run: cargo test --manifest-path src-tauri/Cargo.toml platform::windows_process_tests
 
+      - name: Test Windows secure filesystem fail-closed policy
+        if: matrix.platform == 'windows-latest'
+        run: cargo test --manifest-path src-tauri/Cargo.toml windows_reparse_and_regular_roots_fail_closed -- --test-threads=1
+
       - name: Package macOS app
         if: matrix.platform == 'macos-latest'
         run: |

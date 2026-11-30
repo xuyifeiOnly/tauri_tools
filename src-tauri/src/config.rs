@@ -49,6 +49,17 @@ pub fn segment(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 impl Config {
+    /// Runtime/load validation deliberately accepts historical `_share` mappings.
+    /// Editors must reject even edits of a historical reserved mapping until renamed.
+    pub fn validate_edit(&self, old: &Config) -> Result<(), String> {
+        self.validate()?;
+        for m in self.mappings.iter().filter(|m| m.route == "_share") {
+            if !old.mappings.iter().any(|previous| previous == m) {
+                return Err("_share 为分享保留路径，请手动修改目录地址".into());
+            }
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<(), String> {
         if self.local_port < 1024 || self.remote_port < 1024 || self.ssh_port == 0 {
             return Err("端口必须有效，本地和转发端口须 ≥1024".into());
@@ -115,6 +126,15 @@ pub fn save(path: &Path, c: &Config) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     crate::platform::set_private_file(&tmp).map_err(|e| e.to_string())?;
     std::fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
+/// Call before Task5 share creation; never silently rename existing addresses.
+pub fn ensure_share_route_available(c: &Config) -> Result<(), String> {
+    if c.mappings.iter().any(|m| m.route == "_share") {
+        Err("已有 _share 目录地址与分享保留路径冲突，请先手动改名".into())
+    } else {
+        Ok(())
+    }
 }
 #[cfg(test)]
 mod tests {

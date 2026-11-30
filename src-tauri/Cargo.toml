@@ -1,16 +1,21 @@
 [package]
 name = "mac-tunnel"
-version = "0.1.7"
+version = "0.1.12"
 edition = "2021"
 
 [lib]
 name = "mac_tunnel_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# 仅桌面端：bin 通过 rlib 链接即可。staticlib/cdylib 是 iOS/Android 需要，
+# 启用时每次构建都会额外产出 ~500MB 的 libmac_tunnel_lib.a 与 .dylib。
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+cap-std = "4.0.3"
+tokio-util = { version = "0.7", features = ["io"] }
+mime_guess = "2"
 image = { version = "0.25", default-features = false, features = ["tiff", "png"] }
 pulldown-cmark = "0.13"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }

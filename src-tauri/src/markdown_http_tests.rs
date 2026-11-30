@@ -44,7 +44,7 @@ async fn styled_listing_navigation_encoding_empty_and_permissions() {
             request(c.clone(), &format!("{prefix}/locked/"), "GET", false, false)
                 .await
                 .status(),
-            401
+            200
         );
     }
     let lan = text(request(c.clone(), "/", "GET", false, true).await).await;
@@ -100,7 +100,7 @@ async fn tiff_preview_preserves_original_permissions_and_range() {
         protected.mappings[0].password_hash = "invalid".into();
         assert_eq!(
             request(protected, &url, "GET", false, false).await.status(),
-            401
+            200
         );
     }
     assert_eq!(
@@ -145,7 +145,10 @@ fn config(root: &Path) -> Config {
 }
 
 async fn request(c: Config, path: &str, method: &str, range: bool, lan: bool) -> Response {
-    let mut builder = Request::builder().uri(path).method(method);
+    let mut builder = Request::builder().uri(path).method(method).header(
+        header::AUTHORIZATION,
+        crate::access_auth_tests::fixture_header(),
+    );
     if range {
         builder = builder.header("Range", "bytes=0-2");
     }
@@ -159,7 +162,15 @@ async fn request(c: Config, path: &str, method: &str, range: bool, lan: bool) ->
         .parse::<std::net::SocketAddr>()
         .unwrap(),
     ));
-    deliver(State(Arc::new((c, "test".into()))), r).await
+    deliver(
+        State(Arc::new((
+            c,
+            "test".into(),
+            crate::access_auth_tests::trusted_fixture().await,
+        ))),
+        r,
+    )
+    .await
 }
 
 async fn text(r: Response) -> String {
@@ -266,7 +277,7 @@ async fn permissions_limits_encoding_and_head() {
             request(protected.clone(), path, "GET", false, false)
                 .await
                 .status(),
-            401
+            200
         );
     }
 }

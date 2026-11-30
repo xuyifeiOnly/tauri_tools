@@ -1,24 +1,57 @@
+mod access;
+mod access_auth;
+#[cfg(test)]
+mod access_auth_tests;
+mod access_commands;
+#[cfg(all(test, unix))]
+mod access_commands_tests;
+#[cfg(test)]
+mod access_tests;
+mod auth_page;
 mod browser;
 mod config;
+mod credentials;
 mod deployment;
+mod file_response;
 mod files;
 mod image_preview;
 mod keys;
 mod listing;
+#[cfg(test)]
+mod management_test_hooks;
 mod markdown;
 mod orphan_ssh;
 mod platform;
 mod runtime;
+mod secure_fs;
+mod share_management;
+#[cfg(test)]
+mod share_management_tests;
+mod share_routes;
+#[cfg(all(test, unix))]
+mod share_routes_tests;
+mod web_auth;
+mod web_management;
+mod web_management_page;
+#[cfg(test)]
+mod web_management_tests;
+#[cfg(test)]
+mod web_return_paths_tests;
+mod web_sessions;
+#[cfg(test)]
+mod web_sessions_tests;
 use config::Config;
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
 };
 use tauri::{Manager, State};
 struct AppState {
+    // Retain load failure independently; never replace a corrupt policy with an empty store.
+    access: Result<Arc<access::AccessStore>>,
     data: PathBuf,
     config: Mutex<Config>,
     runtime: tokio::sync::Mutex<runtime::Runtime>,
@@ -79,7 +112,7 @@ async fn persist_config(s: &AppState, config: &mut Config) -> Result<()> {
     if *config == old {
         return Ok(());
     }
-    config.validate()?;
+    config.validate_edit(&old)?;
     *s.pending_host.lock().unwrap() = None;
     runtime.stop().await?;
     config::save(&s.data.join("config.json"), config)?;
@@ -98,8 +131,18 @@ async fn unchanged_config_keeps_local_service_running() {
     drop(listener);
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = runtime::Runtime::default();
-    runtime.start(config.clone()).await.unwrap();
+    let access = access::AccessStore::load(dir.path().join("access.json")).unwrap();
+    access
+        .set_admin("admin".into(), "password123".into())
+        .await
+        .unwrap();
+    let policy_bytes = std::fs::read(dir.path().join("access.json")).unwrap();
+    runtime
+        .start_with_access(config.clone(), access.clone())
+        .await
+        .unwrap();
     let state = AppState {
+        access: Ok(access),
         data: dir.path().to_owned(),
         config: Mutex::new(config.clone()),
         runtime: tokio::sync::Mutex::new(runtime),
@@ -114,6 +157,11 @@ async fn unchanged_config_keeps_local_service_running() {
     persist_config(&state, &mut config).await.unwrap();
     assert!(!state.runtime.lock().await.status.lock().unwrap().local);
     assert!(dir.path().join("config.json").exists());
+    assert_eq!(
+        std::fs::read(dir.path().join("access.json")).unwrap(),
+        policy_bytes
+    );
+    assert!(state.access.as_ref().unwrap().snapshot().admin.is_some());
 }
 #[tauri::command]
 async fn set_password(
@@ -175,10 +223,11 @@ fn deployment(s: State<AppState>, config: Config) -> Result<deployment::Deployme
 }
 #[tauri::command]
 async fn start_local(s: State<'_, AppState>) -> Result<()> {
-    let c = s.config.lock().unwrap().clone();
     let mut runtime = s.runtime.lock().await;
     ensure_not_exiting(&s)?;
-    runtime.start(c).await
+    let c = s.config.lock().unwrap().clone();
+    let access = s.access.as_ref().map_err(Clone::clone)?.clone();
+    runtime.start_with_access(c, access).await
 }
 #[tauri::command]
 async fn stop_all(s: State<'_, AppState>) -> Result<()> {
@@ -287,6 +336,7 @@ pub fn run() {
                 Config::default()
             };
             app.manage(AppState {
+                access: access::AccessStore::load(data.join("access.json")),
                 data,
                 config: Mutex::new(c),
                 runtime: tokio::sync::Mutex::new(runtime::Runtime::default()),
@@ -324,6 +374,13 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            access_commands::access_status,
+            access_commands::set_admin_access,
+            access_commands::list_shares,
+            access_commands::create_share,
+            access_commands::update_share,
+            access_commands::revoke_share,
+            access_commands::delete_share,
             load_config,
             list_directory,
             lan_addresses,

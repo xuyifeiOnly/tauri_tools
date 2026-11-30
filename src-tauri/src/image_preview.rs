@@ -6,7 +6,6 @@ use axum::{
 use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::{
     io::Cursor,
-    path::Path,
     sync::{Arc, LazyLock},
 };
 use tokio::{io::AsyncReadExt, sync::Semaphore};
@@ -51,18 +50,16 @@ fn image_error(error: image::ImageError) -> StatusCode {
     }
 }
 
-pub async fn respond(path: &Path, head: bool) -> Response {
-    respond_with_slots(path, head, SLOTS.clone()).await
+pub async fn respond_open(file: std::fs::File, head: bool) -> Response {
+    respond_with_slots(file, head, SLOTS.clone()).await
 }
 
-async fn respond_with_slots(path: &Path, head: bool, slots: Arc<Semaphore>) -> Response {
+async fn respond_with_slots(file: std::fs::File, head: bool, slots: Arc<Semaphore>) -> Response {
     let result = async {
         let permit = slots
             .try_acquire_owned()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let file = tokio::fs::File::open(path)
-            .await
-            .map_err(|_| StatusCode::NOT_FOUND)?;
+        let file = tokio::fs::File::from_std(file);
         let mut bytes = Vec::new();
         file.take(MAX_INPUT + 1)
             .read_to_end(&mut bytes)
@@ -158,7 +155,8 @@ mod tests {
         let slots = Arc::new(Semaphore::new(2));
         let _first = slots.clone().try_acquire_owned().unwrap();
         let _second = slots.clone().try_acquire_owned().unwrap();
-        let response = respond_with_slots(Path::new("does-not-exist.tiff"), false, slots).await;
+        let fixture = tempfile::tempfile().unwrap();
+        let response = respond_with_slots(fixture, false, slots).await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(response.headers()[header::RETRY_AFTER], "1");
     }

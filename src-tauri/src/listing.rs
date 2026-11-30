@@ -12,6 +12,42 @@ pub fn encoded(s: &str) -> String {
     percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
+/// A share's first breadcrumb and brand always stay inside its virtual root.
+pub fn share_directory(
+    name: &str,
+    root: &str,
+    relative: &str,
+    entries: Vec<crate::secure_fs::SecureEntry>,
+    head: bool,
+) -> axum::response::Response {
+    let mut crumbs = vec![(name.to_owned(), root.to_owned())];
+    let mut current = root.to_owned();
+    for part in relative.split('/').filter(|p| !p.is_empty()) {
+        current.push_str(&encoded(part));
+        current.push('/');
+        crumbs.push((part.to_owned(), current.clone()));
+    }
+    let parent = crumbs.len().checked_sub(2).map(|i| crumbs[i].1.as_str());
+    let items = entries
+        .into_iter()
+        .map(|e| Entry {
+            href: format!(
+                "./{}{}",
+                encoded(&e.name),
+                if e.metadata.is_dir() { "/" } else { "" }
+            ),
+            name: e.name,
+            directory: e.metadata.is_dir(),
+            size: e.metadata.is_file().then_some(e.metadata.len()),
+            protected: false,
+        })
+        .collect();
+    crate::files::html(
+        render(&crumbs.last().unwrap().0, &crumbs, parent, items, false),
+        head,
+    )
+}
+
 fn kind(name: &str, directory: bool) -> (&'static str, &'static str) {
     if directory {
         return ("folder", "文件夹");

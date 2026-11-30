@@ -1,0 +1,16 @@
+<dialog id="share-dialog" aria-labelledby="share-dialog-title">
+  <form id="share-form">
+    <h2 id="share-dialog-title">创建分享</h2>
+    <p id="share-target-label"></p><p id="share-scope-note">分享范围由服务器安全校验；单文件分享不包含同级资源。</p>
+    <div id="share-editor">
+      <label for="share-name">分享名称</label><input id="share-name" required maxlength="200" autocomplete="off">
+      <label for="share-password-mode">访问密码</label><select id="share-password-mode"><option value="keep">保持原密码</option><option value="set">设置新密码</option><option value="clear">无需密码</option></select>
+      <div id="share-password-fields"><label for="share-password">新密码（至少 8 位）</label><div class="password-line"><input id="share-password" type="password" autocomplete="new-password" aria-describedby="share-form-error"><button id="share-password-toggle" type="button" aria-pressed="false" aria-controls="share-password">显示密码</button></div></div>
+      <label for="share-expiry">有效期</label><select id="share-expiry"><option value="keep">精确保留原有效期</option><option value="hour">1 小时</option><option value="day">1 天</option><option value="week">7 天（新建默认）</option><option value="never">永久</option><option value="custom">本地日期时间</option></select>
+      <label id="share-custom-label" for="share-custom" hidden>本地到期时间<input id="share-custom" type="datetime-local" step="60"></label><p id="share-time-note"></p>
+    </div>
+    <p id="share-form-error" class="error" role="alert" tabindex="-1"></p>
+    <section id="share-receipt" hidden><label for="share-link">分享链接（可选中后手动复制）</label><input id="share-link" readonly><button id="share-copy-link" type="button">复制链接</button><div id="share-receipt-password" hidden><label for="share-new-password">仅本次设置的密码</label><input id="share-new-password" readonly type="password"><button id="share-copy-password" type="button">复制本次密码</button></div><p id="share-copy-note" role="status"></p></section>
+    <div class="dialog-actions"><button id="share-cancel" type="button">取消</button><button id="share-submit" type="submit">创建分享</button></div>
+  </form>
+</dialog>

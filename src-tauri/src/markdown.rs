@@ -7,20 +7,19 @@ static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
 pub const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' http: https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-pub async fn respond(path: &std::path::Path, head: bool) -> axum::response::Response {
+pub async fn respond_open(
+    file: std::fs::File,
+    filename: String,
+    head: bool,
+) -> axum::response::Response {
     use axum::{
         body::Body,
         http::{header, StatusCode},
         response::Response,
     };
     use tokio::io::AsyncReadExt;
-    let filename = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
     let result = async {
-        let file = tokio::fs::File::open(path).await?;
+        let file = tokio::fs::File::from_std(file);
         let mut bytes = Vec::new();
         file.take(MAX_BYTES + 1).read_to_end(&mut bytes).await?;
         Ok::<_, std::io::Error>(bytes)

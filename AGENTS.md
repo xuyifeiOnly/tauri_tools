@@ -24,6 +24,67 @@
 
 ## 当前已实现的主体功能
 
+- 紧凑浏览器工作台（2026-11-30）：顶部功能区收敛，风险提示折叠；分享列表前端分页10/20/50、搜索筛选回页、删除夹页及本地YYYY-MM-DD HH:mm时间；文件页分享此目录置于标题。Ego TaskSpace4/p1真实23条记录回环、390亮色/桌面亮暗无横溢出，Bun75/668、Rust138、build/typecheck/fmt/diff通过。空间finish、fixture正常清理，未安装增版；详见docs/compact-browser-workspace-acceptance.md。
+
+- 2026-11-30复制专项：Web分享复制在Clipboard API缺失/拒绝时增加模态输入内兼容copy，仅成功返回才提示成功，失败保留手动复制。Ego空间3/p1真实非安全HTTP无Clipboard API点击→Meta+V粘贴匹配（生产脚本+模拟数据）；Bun72/648、build含typecheck、相关Rust12通过。未安装增版，用户当前0.1.11保留；详见docs/clipboard-copy-fix.md。
+
+- 浏览器分享工作台最终独立复核通过：Task1–4及Task5已执行范围完成，401重登录修复关闭；最终独立重跑Rust138/Bun69（612断言）、typecheck/build/check/examples/fmt/diff通过。Task5精确pending焦点窗口、剪贴板自然拒绝等未覆盖保持；桌面仅mock非原生，Windows501/旧desktop390/原生公网LAN发布阻塞不变。未安装增版，后续“待最终独立审查”为历史。reload重载当前文档，不保证跳回根。详见docs/browser-share-management-acceptance.md。
+
+- 浏览器分享管理Task5（2026-11-30，部分验收完成待最终独立审查）：Task1–4已独立通过含Task4P2。唯一Ego空间2/p1+p2，真实随机回环生产router覆盖fragment登录、目录/文件/当前目录创建、接收者密码/MD图片/HTML、Keep/Set/Clear、搜索撤销删除与原文件、到期时钟及401；发现同URL重登录无新GET，最小reload修复先定向4过1失败后Bun69/612并真实复验。最终Rust138串行/typecheck/build/check/examples/fmt/diff通过。精确pending刷新焦点未捕获，桌面仅mock，原生/公网/跨设备LAN、Windows501/旧desktop390保持。空间finish/三轮fixture exit0/诊断tempdir消失/端口拒连/mockTERM143已清理。0.1.10/.workbuddy保留，无安装增版服务操作；详见docs/browser-share-management-acceptance.md，下方Task4待审/Task5未做为历史。
+
+- Task4独立审查P2修订（最新，待复审）：useAdminAccess运行时严格校验AccessStatus字段/类型/语义，load坏shape不建立submit能力；save仅configured true且合法username/error===null才清密码成功，并同步返回username。失败留输入，unknown error/reject统一固定脱敏文案，不输出任意IPC详情；revision/disposed与finally保留。新增失败回归先6过6失败，修复后定向12/289、完整Bun69/611、typecheck/build/diff通过；无Rust改动未重跑。Task5未做，无浏览器安装增版服务操作，0.1.10/.workbuddy保留。详见Task4报告最新修订；下方64/397为首次交付历史。
+
+- 浏览器分享管理Task4桌面收敛（2026-11-30，源码完成待独立审查）：Task1/2独立通过，Task3焦点P2最终关闭且源码审查通过（最新57Bun322/相关Rust12；完整138为上一轮历史）。桌面导航改“访问保护”，唯一AccessProtectionPanel/useAdminAccess只access_status/set_admin_access，不list_shares；断开App/Mappings/DirectoryBrowser share-target与创建入口，原share组件/IPC/磁盘数据全保留。加载/存储失败阻止提交、失败留密码、成功/离开清密码、pending/revision/disposed保护；不保存草稿或停服务。新增7测试，完整Bun64/397、独立typecheck/build/diff通过；无Rust改动未重跑。Task5浏览器未做，未安装增版或操作20005/SSH，0.1.10不变。见docs/browser-share-management-task4.md；下方Task3待审/Task4未开始为历史。
+
+- Task3 P2残留finally专项修订（最新，待复审）：先新增pending GET时完成/Esc恢复新edit按钮、不手动转移焦点的回归，3过2失败；refresh loading改请求身份{revision}，旧finally仅释放自身且stale不render，新revision可刷新、旧finally不清新loading。焦点5/31、完整Bun57/322、相关Rust web_management12串行/build含typecheck/fmt/diff通过；本轮未重跑Rust全套，上一轮138为历史。未浏览器/Task4/5/安装增版/服务操作，0.1.10不变；见Task3报告最新修订。
+
+- 浏览器分享管理Task3独立审查P2最小修订（2026-11-30，待复审）：编辑成功后台重绘断开opener后，close按原连接触发器→dataset同shareId/action重绘按钮→稳定刷新/禁用时列表标题恢复；不拼不可信CSSselector。撤销删除刷新后再关，revision/disposed避免取消后迟到抢焦点；文件创建原触发器保留。新DOM mock真实disconnect先1过2失败，修复后55Bun/303、138Rust串行/build含typecheck/fmt/diff通过；无浏览器/Task4/5/安装增版服务操作，0.1.10不变。见docs/browser-share-management-task3.md修订节。
+
+- 浏览器分享管理Task3（2026-11-30，源码完成待独立审查）：Task2独立通过136Rust；loopback管理员session-only listing管理壳、根#suixiang-shares普通导航、行/当前目录分享及全局CRUD/search/filter/复制与HTTP手动fallback；nonce内嵌小JS/CSS，Keep秒/DST/本次密码清理/单challenge及迟到保护，管理员原生form只保留精确工作台hash。138Rust串行、52Bun/291/typecheck/build/check/examples/fmt/diff通过，未浏览器不称视觉交互/fragment登录通过。Task4桌面与Task5浏览器未推进，0.1.10不变无安装服务操作；详见docs/browser-share-management-task3.md。下方Task2待审/无UI为历史。
+
+- 浏览器分享管理Task2（2026-11-30，源码待独立审查）：根精确query+专用header API，loopback真peer+admin session only，单次操作/目标/session绑定challenge，复用有界body；AccessStore同一updates锁内f/hash前和persist前复核grant/服务gate，原生改密不能被旧授权排队写绕过，取消supervisor租约排空保留。普通导航约定根#suixiang-shares留Task3实现，不要求点击自造header；无WebUI、不推进Task3/安装/增版。版本0.1.10；准确协议/提交边界/未测见docs/browser-share-management-task2.md，最终测试见acceptance-report。下方Task1“未推进Task2/待审”为历史，Task1已获独立通过。
+
+- 浏览器分享管理Task1（2026-11-30，待独立审查）：AppState-free ShareManagement复用安全目标/AccessStore，原IPC ShareView契约不变；Web DTO无rootPath/hash/session。Runtime关闭admission并等待独立supervisor租约排空后才stop返回/切配置，取消请求不丢阻塞事务；不是仅atomic提交保证。Rust125串行/check/examples/fmt/diff通过；无Web管理协议/UI、不推进Task2、不安装增版，实际版本0.1.10保持。接口/锁序/局限见docs/browser-share-management-task1.md。
+
+- Task4专项复验最新（2026-11-30，待最终独立审查）：唯一Ego TaskSpace1/p1真实随机55592，same-origin认证/重试原生POST非null Origin；admin/share303成功关闭本次Origin403（仅新form替代范围）。错误近字段/原路径前缀query真实下载/受保护MD图片HTML index刷新/scope隔离/改密旧session拒绝新密码/已登录撤销到期/无JS Enter通过，新桌面亮暗390截图。119Rust/Bun46/261/typecheck/build/examples/fmt通过；仅文档，无生产修改、保留0.1.9。空间finish/fixture stop清理详见docs/auth-pages-acceptance.md；429真实等待、错误目标404/txt inline尝试均记录。旧Basic原生兼容/密码管理器pending未测，Windows501/desktop390失败/真实WebView原生公网LAN保持，不可发布。下方未复验/403阻塞为历史。
+
+- Task4 Origin:null 源码核查（2026-11-30，未重新Ego）：Fetch §3.2 明确非CORS非GET/HEAD在no-referrer下将Origin序列化null，原生navigate POST适用；不是文档opaque或Ego异常的证明。保留已有认证/重试页same-origin策略、关闭页/内容no-referrer，后端same_site严格拒绝null不变；本轮尝试的null兼容分支已全部撤销。Rust119/Bun46/261/typecheck/build/examples/fmt/diff通过；真实登录仍待复验，不关闭阻塞，不安装增版/操作现有服务。详见docs/auth-pages-acceptance.md新增规范结论。
+
+- auth-pages Task4最新（2026-11-28，待最终独立审查）：Task1/2/3独立通过；唯一Ego TaskSpace6/p1真实随机回环56705发现原生POST Origin:null使管理员/share正确错误密码均403。no-referrer与Origin严格规则兼容线索，未放宽安全或修改生产认证；成功登录/Cookie隔离/改密旧会话阻塞，不可关闭旧Basic浏览器认证阻塞。认证页桌面/390亮暗/单密码/显示隐藏/历史清密码及匿名撤销到期关闭页通过；公开无密码Markdown图片/HTML index/下载通过不代替认证。118Rust、Bun46/261/typecheck/build/examples/fmt/diff通过；仅扩fixture stdin改密与临时数据，空间finish、服务stop exit0/端口拒连。未安装增版/20005/SSH/用户文件。docs/auth-pages-acceptance.md为最新；Windows501/desktop管理390/原生公网LAN保持。下方Task4未执行/Task3待审为历史。
+
+- 表单认证最新（2026-11-28）：Task2独立复核两P2已关闭，115 Rust基线。Task3已实现auth_page.rs/.css/.js及独立测试，web_auth稳定page seam接蓝灰窄卡片/admin双字段/share仅密码；nonce CSP内置CSS/JS无新公共路径，关闭错误页保留状态码、不反复要求密码。桌面ShareEditor/Management移除share用户名提示，显式Basic CLI仍兼容。Task3待独立审查，Task4 Ego未执行，不宣称亮暗/390px/UI通过；未安装/增版/操作20005或服务器。详见docs/auth-pages-task3.md。下方Task2待复审/未做Task3均为历史。
+
+- 表单认证Task2独立审查2P2修订待复审：成功consume后统一恢复服务端原始target，格式/密码/繁忙/限流重试保留完整query；body前CSRF Cookie gate，每实例16个try读取slot、16KiB、10秒总deadline固定408，超时/超限/取消释放且Argon2前释放。新增admin/share HTTP重试和随机回环TCP慢body等6项测试，不推进Task3。详见docs/auth-pages-task2.md。
+
+- 表单认证Task2已接源码、待独立审查：原资源POST+operation，不新增抢占路径；router每实例Arc<WebAuth>绑定AccessStore，随机namespace Cookie避免跨port覆盖但不隔离同源脚本。管理员双字段/share单密码、CSRF+Origin/FetchMetadata/16KiB提交、303存储原路径query、Cookie逐资源scope/revision/LAN复核，显式Basic不challenge。按用户决定仅分享HTML/HTM恢复inline及index.html优先，其他主动类型仍附件；同源可信HTML借用已登录权限风险明确接受。Task3视觉/Ego未做，详情docs/auth-pages-task2.md；未安装增版/操作现有服务。
+
+- 表单认证Task1独立审查2P2修订：返回路径按RAW dispatcher判scope，再对tail仅解码一次，支持字面百分号/#/?文件名及安全query原样绑定；新增from_config纳入历史_share冲突、base root/health。此前“嵌套编码均拒绝”已被本项取代。用户已明确接受可信同源HTML借用已登录权限风险（非隔离能力）；Cookie跨port同名影响记录给Task2实例namespace，不在本任务解决。未接生产路由，待复审。
+
+- 表单认证新Task1：独立web_sessions内存store/单次CSRF挑战及严格返回路径模型已实现，尚待独立审查；未接生产路由、不改变HTML行为。Cookie同源HTML脚本冒用风险未解决，后续集成不得把HttpOnly/scope校验当作脚本隔离；既有share HTML附件+sandbox及不优先index与用户直接访问期望存在差异，本任务仅记录。
+
+- 最终当前摘要（2026-11-28）：Task1–7独立复核通过；Task8隔离回归与问题记录已经独立审查，部分通过。暗色按钮背景过渡P2已最小修复并独立复核关闭（Bun44/245断言、typecheck/build/diff再次通过）。下方暗色失败/空间阻塞/待复核仅为历史；390px管理页失败、Basic浏览器交互阻塞、Windows501与原生/公网/跨设备LAN未覆盖仍在，源码未安装、不可发布。
+
+- 2026-11-28当前仓库`/Users/xuyifei_coco/Documents/tools/tauri_tools`。Task1–7已独立复核通过；下方“待审/尚无UI/复制未接入/未推进Task8”均为历史。Unix普通/分享已用安全句柄读取，下面旧TOCTOU待办被此项取代；Windows Unsupported/HTTP501仍重大交付阻塞。
+- Task8部分回归完成、待最终独立审查：新增临时fixture `src-tauri/examples/share_access_preview.rs`，随机回环、stdin控制、无HTTP管理接口。Rust93/Bun44（245断言）及check/examples/typecheck/build通过。Ego TaskSpace4/p1真实HTTP与外部mock UI分开验收，TaskSpace已finish，fixture正常stop清理，harness已停。Basic交互阻塞；暗色按钮对比度和390px管理页失败，未扩大修复范围。接收者手机列表通过。完整场景/日志/截图见`docs/task8-share-acceptance.md`。未安装增版/操作20005/SSH/用户文件，真实WebView/公网/LAN未验收，不可发布。
+- Task8暗色按钮P2专项尝试：Ego列举仅用户空间0，原TaskSpace4已不存在；按限定不新建/不接管，computed与截图复验阻塞。现有controls已定义appearance/主题/禁用/hover，原harness无CSS注入，根因未确认，未猜测修改生产CSS。Bun44/245断言及typecheck/build/diff基线通过；未启动服务。详见Task8专项记录，暗色失败及其他阻塞不变，等待新专项空间授权与独立复核。
+- Task8暗色P2授权后修订（待独立复核）：唯一新专项TaskSpace5/p1实际证明背景transition首帧白底而文字已切暗，动画结束正常，非native appearance；controls仅补button transition:none。亮暗普通/禁用/hover、6次立即切换及重载截图通过；禁用为临时DOM样式状态，不是pending IPC。Bun44/245断言/typecheck/build/diff通过。空间finish，外部harness PID91472超时TERM143已消失、5174拒绝连接。前阻塞留历史，Basic/Windows501/390管理失败不变，不是Task8全过；详见专项证据。
+
+- Task7唯一P2修订（待独立复核）：useShareDelivery在LAN查询后及所有public/local直接路径的复制/打开前额外查询一次status，随后读取最新配置并同步重建链接，保留根绑定/渠道/到期撤销及disposed/revision保护。deferred LAN先复现停服务仍复制，再修复；补公网变可达/失败、配置根/源站变化、多IP重选等待、最终IPC失败/取消/离开回归。Bun44项245断言、typecheck/build/diff通过。最多2次status、1次LAN查询，不循环；初选公网后变失败无已查询LAN时拒绝并让用户重试。仅保证最终IPC返回后同步校验至副作用调用，非服务状态原子保证，已发出副作用不能撤回；未推进Task8或改后端/安装/版本/现有服务。
+
+- Task7 时间/分享分发规则（源码实现，待独立审查）：统一shareExpiry替换Task6最小转换，Unix秒/精确Keep、严格本地日期与DST跳时拒绝，实际时区及当时offset展示；shareLinks复用fileLinks可用性，根绑定/启用/服务/撤销/到期校验，已验证公网优先否则真实私网IPv4 LAN、多IP按需选择，本机仅单独打开。HTTP允许但风险提示，前缀编码一次、token原样、文件根307、不附管理员凭据或密码。一次性保存结果单独复制本次create/set密码，下次管理操作/取消/离开清除；实时秒钟使到期按钮更新。新增纯函数及delivery/receipt测试，Bun39项202断言、typecheck/build/diff通过；未重跑Rust（本项无后端改动），未做Task8浏览器/原生/跨设备/公网验收，未安装/增版/操作20005或服务器。下方Task6“复制未接入”为历史阶段。
+
+- Task6唯一P2修订（待独立复核）：修复Rust Result<()>经Tauri返回null时revoke/remove误报失败；mutate改为明确{ok,value}/{ok:false}，void成功仅取ok，管理员/create/update保留原nullable返回契约，revision/pending/disposed保护不变。先改真实null mock复现4项失败，再修复；新增删除null成功与pending/disposed迟到保护，Bun29项118断言/typecheck/build/diff通过。未推进Task7/8、未改后端或操作安装/版本/服务。
+
+- Task6 分享管理 UI（源码待独立审查）：目录映射后新增分享管理，7个原生权限IPC独立提交、不保存Config草稿/不停止服务；管理员设置、已保存enabled映射选择/复用browser原始相对名称、目录/单文件新建编辑与确认撤销/删除。旧目录密码控件移除但配置保留，原直链标管理员认证；HTTP风险/单文件依赖/缺失或损坏认证显式提示。请求revision防迟到、重复提交禁用、失败保留、成功/离开清明文。bun27项99断言/typecheck/build/diff通过；Task7完整时间/链接规则未做，复制链接明确禁用不生成地址；Task8页面验收未做。未改Rust/安装/增版/操作20005或服务器。
+
+- Task5 P2修订（待独立复核）：AccessStore创建/重载将relative作为原始名称，只校验真实路径分量，不再误拒绝字面`%2e`，不引入URL递归解码。新增浏览原始名→create_core→reload→实际随机回环HTTP编码一次访问回归，含`report%2e.txt`/`%2e%2e`单文件及含此名目录根、穿越拒绝/根绑定不变。完整Rust串行93项与check/examples/fmt/diff检查通过；旧Task5的字面`%2e`限制已移除，Windows阻塞及未安装/无Task6范围不变。
+
+- Task5 分享管理 IPC（源码待独立审查）：`access_commands.rs` 注册 access_status/set_admin_access/list_shares/create_share/update_share/revoke_share/delete_share；runtime→配置快照→AccessStore 锁顺序与配置保存串行，std Mutex 不跨 await，安全句柄确定目标类型并复核绑定/退出。权限变更不保存草稿、不 stop 本地或 SSH。错误固定脱敏，ShareView 管理视图保留已知 rootPath 用于绑定核对；6 项新增测试，完整 Rust 串行92项通过。尚无Task6 UI、未安装/原生验收，Windows Unsupported/501仍阻塞。
+
+- Task4 P2复审修订：分享路径严格校验原始百分号转义后仅解码一次，支持`100%.txt`和字面`%20`/`%2e%2e`，不再限制所有含百分号文件；`base_path=/_share`两种分享别名均可访问，普通根/健康/历史映射语义保留。新增2项先失败后通过回归，完整Rust串行86项、examples/fmt/diff检查通过，待独立复审，不推进Task5。
+
+- 独立分享路由Task4（源码，待独立审查）：`share_routes.rs`接`/_share/<token>/`及公网前缀别名，单文件307到编码文件名、目录虚拟根不越级；共用句柄预览/Range/下载，独立share用户名认证，响应前用当前时间复核revision/到期。主动内容及非白名单MIME附件+sandbox，所有分享响应no-store/no-referrer。保留旧`_share`映射普通地址，`config::ensure_share_route_available`供Task5创建前拒绝冲突，配置编辑拒绝新增/修改保留名。新增10项测试，Rust串行84项/examples通过；IPC/UI未实现，Windows安全读取501仍阻塞，未安装/操作现有服务。
+
 - 浏览器共享目录样式（源码，未安装）：`listing.rs/listing.css`服务端统一首页/目录列表，蓝灰系统字体、彩色SVG、类型/大小、目录优先、前缀保留的面包屑/返回、空态、亮暗/手机适配；手机密码标记保留，长名完整换行。files.rs沿用安全筛选与认证/LAN/index优先；列表HTML加CSP/no-store/nosniff，无脚本/CDN。Rust串行37项、bun18项与构建通过；Ego TaskSpace4独立临时fixture验收首页→子目录→返回/Markdown、空态和桌面/390px，无横溢出；已finish/停止测试服务，未替换20005。
 
 - TIFF 兼容（源码，未安装）：`image_preview.rs`通过image(TIFF/PNG)将本地`.tif/.tiff`默认转PNG第一帧；files.rs既有路径/认证/LAN校验后分派，无需改Markdown。raw=1原字节/download=1原图附件保留Range，预览忽略Range/HEAD空正文。16MiB输入、8192宽高/16M像素、128MiB库解码预算（非硬进程上限）、2个并发忙时503，损坏422/超限413，无远程代理/缓存/落盘。Ego独立回环端口只读验证用户ceshi.md的image.tiff正常655×312；20005安装服务未替换。example可显式传只读共享目录参数。

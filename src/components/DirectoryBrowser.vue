@@ -4,7 +4,7 @@ import type { Config, Mapping } from '../types'
 import { call } from '../api'
 import { provideToast } from '../composables/useToast'
 import AppToast from './AppToast.vue'
-import { ChevronRight, Folder, FolderOpen, File, FileCode2, FileText, FileImage, FileSpreadsheet, FileArchive, FileVideo, FileAudio, Network, Globe, X, ShieldCheck, LockKeyhole } from 'lucide-vue-next'
+import { ChevronRight, Folder, FolderOpen, File, FileCode2, FileText, FileImage, FileSpreadsheet, FileArchive, FileVideo, FileAudio, Network, Globe, X, ShieldCheck } from 'lucide-vue-next'
 import { fileKind, fileLink, shareBlockReason } from '../utils/fileLinks'
 interface Entry {name:string;path:string;directory:boolean;depth:number}
 const props=defineProps<{config:Config;mapping:Mapping;state:{local:boolean;public:string}}>()
@@ -55,7 +55,7 @@ async function copyFile(entry:Entry,channel:'lan'|'public',address?:string){
   <dialog ref="dialog" class="directory-dialog" aria-labelledby="directory-title" @close="emit('close')" @keydown.esc="choosing&&(choosing=null,$event.preventDefault())">
     <AppToast :toast="toast" @dismiss="dismiss" />
     <div class="dialog-head"><div class="dialog-title"><FolderOpen :size="20" class="type-folder" aria-hidden="true"/><h2 id="directory-title" :title="mapping.name">{{mapping.name}}</h2><span class="directory-label">文件目录</span></div><button class="close-button" autofocus aria-label="关闭目录树" @click="dialog?.close()"><X :size="16" aria-hidden="true"/></button></div>
-    <p class="browser-note"><component :is="mapping.passwordHash?LockKeyhole:ShieldCheck" :size="13" aria-hidden="true"/>只读 · {{mapping.passwordHash?'已启用访问保护':'未设置访问密码'}}<span>隐藏文件、密钥与符号链接不展示</span></p>
+    <p class="browser-note"><ShieldCheck :size="13" aria-hidden="true"/>只读 · 原直链需管理员认证<span>隐藏文件、密钥与符号链接不展示</span></p>
     <p v-if="error" class="browser-error" role="alert">{{error}}</p>
     <p v-else-if="!ready" class="empty-state" role="status">正在读取目录…</p>
     <div v-if="ready" class="browser-content">
@@ -64,9 +64,11 @@ async function copyFile(entry:Entry,channel:'lan'|'public',address?:string){
           <div class="file-row" :style="{paddingLeft:`${8+Math.min(entry.depth,12)*16}px`}">
             <button v-if="entry.directory" class="folder" :title="entry.name" :aria-expanded="expanded.has(entry.path)" :disabled="loading" @click="toggle(entry)"><ChevronRight :size="13" class="chevron" :class="{expanded:expanded.has(entry.path)}" aria-hidden="true"/><component :is="expanded.has(entry.path)?FolderOpen:Folder" :size="18" class="type-folder" aria-hidden="true"/><span class="entry-name">{{entry.name}}</span></button>
             <div v-else class="file-name" :title="entry.name"><component :is="fileIcons[fileKind(entry.name)]" :size="18" :class="`type-${fileKind(entry.name)}`" aria-hidden="true"/><span class="entry-name">{{entry.name}}</span></div>
-            <div v-if="!entry.directory" class="file-actions">
+            <div class="file-actions">
+              <template v-if="!entry.directory">
               <button class="copy-button" :disabled="copying||!!reason('lan')" :aria-label="`复制 ${entry.name} 的局域网地址`" :title="reason('lan')||'复制局域网地址'" :aria-expanded="choosing?.path===entry.path" @click="choosing?.path===entry.path?choosing=null:copyFile(entry,'lan')"><Network :size="12" aria-hidden="true"/>局域网</button>
               <button class="copy-button" :disabled="copying||!!reason('public')" :aria-label="`复制 ${entry.name} 的公网隧道地址`" :title="reason('public')||'复制公网隧道地址'" @click="copyFile(entry,'public')"><Globe :size="12" aria-hidden="true"/>公网隧道</button>
+              </template>
             </div>
           </div>
           <div v-if="choosing?.path===entry.path" class="ip-picker" role="group" aria-label="选择局域网地址"><span>选择接收设备可达的 IP</span><button v-for="address in ips" :key="address" class="copy-button" :disabled="copying" @click="copyFile(entry,'lan',address)">{{address}}</button><button class="copy-button" @click="choosing=null">取消</button></div>

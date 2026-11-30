@@ -7,12 +7,9 @@ import { useCopyFeedback } from '../composables/useCopyFeedback'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { Config, Mapping } from '../types'
 import { call,openAddress } from '../api'
-import { useToast } from '../composables/useToast'
 import { fileLink,shareBlockReason,type ShareChannel } from '../utils/fileLinks'
-const { show } = useToast()
-const props=defineProps<{config:Config;saved:Config;state:{local:boolean;public:string};dirty:boolean;busy:boolean;restart:boolean;saveLabel:string;setPassword:(id:string,username:string,password:string)=>Promise<boolean>}>()
+const props=defineProps<{config:Config;saved:Config;state:{local:boolean;public:string};dirty:boolean;busy:boolean;restart:boolean;saveLabel:string}>()
 const emit=defineEmits<{save:[];start:[];error:[message:string]}>()
-const passwords=ref<Record<string,string>>({})
 const browsing=ref<Mapping|null>(null)
 const expanded=ref(new Set<string>())
 const localBusy=shallowRef(false)
@@ -26,13 +23,6 @@ const {copy}=useCopyFeedback(message=>emit('error',message))
 function toggle(id:string){if(expanded.value.has(id))expanded.value.delete(id);else expanded.value.add(id)}
 function add(){const id=crypto.randomUUID();let n=1;while(props.config.mappings.some(m=>m.route===`folder-${n}`))n++;props.config.mappings.push({id,name:'新目录',localPath:'',route:`folder-${n}`,enabled:true,allowLan:false,username:'',passwordHash:''});expanded.value.add(id)}
 async function choose(m:Mapping){try{const path=await open({directory:true,multiple:false});if(typeof path==='string')m.localPath=path}catch(e){emit('error',String(e))}}
-const usernames=ref<Record<string,string>>({})
-async function protect(m:Mapping){
-  const username=usernames.value[m.id]??m.username
-  const password=passwords.value[m.id]||''
-  if(!username.trim()||password.length<8){show('请输入用户名和至少 8 位密码');return}
-  if(await props.setPassword(m.id,username,password)){delete passwords.value[m.id];delete usernames.value[m.id]}
-}
 async function share(id:string,channel:ShareChannel,action:'open'|'copy',ip=''){
   if(localBusy.value)return
   localBusy.value=true
@@ -70,7 +60,7 @@ async function share(id:string,channel:ShareChannel,action:'open'|'copy',ip=''){
           <span class="mapping-summary"><strong>{{m.name||'未命名目录'}}</strong><span class="mapping-route">/{{m.route}}/</span></span>
           <span class="mapping-toggle-text">{{expanded.has(m.id)?'收起':'展开'}}</span>
         </button>
-        <span class="mapping-route">{{!savedMappings.has(m.id)?'未保存':!savedMappings.get(m.id)?.enabled?'已停用':`${savedMappings.get(m.id)?.allowLan?'允许局域网':'局域网关闭'} · ${savedMappings.get(m.id)?.passwordHash?'有密码':'未设密码'}`}}</span>
+        <span class="mapping-route">{{!savedMappings.has(m.id)?'未保存':!savedMappings.get(m.id)?.enabled?'已停用':`${savedMappings.get(m.id)?.allowLan?'允许局域网':'局域网关闭'} · 需管理员认证`}}</span>
         <label class="inline mapping-enabled"><input v-model="m.enabled" :disabled="busy" type="checkbox" :aria-label="`${m.name||'未命名目录'}启用`">启用</label>
         <button class="browse-button" :disabled="busy||!savedMappings.has(m.id)" @click="browsing=m">浏览文件</button>
       </div>
@@ -80,7 +70,7 @@ async function share(id:string,channel:ShareChannel,action:'open'|'copy',ip=''){
         <label>显示名称<input v-model="m.name" :disabled="busy"></label><label>子路径<input v-model="m.route" :disabled="busy" placeholder="docs"></label>
         <div class="wide lan-setting"><label class="lan-toggle"><input v-model="m.allowLan" :disabled="busy" type="checkbox" @change="localChoice=null"><span>允许局域网访问</span></label><span class="lan-hint">保存并重启服务后生效</span></div>
       </div>
-      <details><summary>分享地址 <small>使用已保存的配置</small></summary>
+       <details><summary>原目录地址 · 需管理员认证 <small>使用已保存的配置</small></summary>
       <div v-for="[channel,label] in channels" :key="channel" class="share-row">
         <div><strong>{{label}}</strong><small>{{reason(m.id,channel)||(channel==='local'?'仅此电脑':channel==='lan'?'同一局域网内的设备':'公网验证已通过')}}</small></div>
         <button :disabled="busy||localBusy||!!reason(m.id,channel)" @click="share(m.id,channel,'open')">打开{{label}}地址 ↗</button>
@@ -91,11 +81,6 @@ async function share(id:string,channel:ShareChannel,action:'open'|'copy',ip=''){
         <button v-for="ip in ips" :key="ip" :disabled="busy||localBusy" @click="share(m.id,'lan',localChoice!.action,ip)">{{ip}}</button>
         <button :disabled="localBusy" @click="localChoice=null">取消</button>
       </div>
-      </details>
-      <details><summary>访问保护 · {{m.passwordHash?'已启用':'未启用'}}</summary>
-        <p class="muted">{{dirty?'请先保存配置，再设置密码。':state.local?'保存密码会同时停止本地服务和 SSH 隧道。':'密码至少 8 位，公网应使用 HTTPS。'}}</p>
-        <div class="fields"><label>用户名<input :value="usernames[m.id]??m.username" :disabled="busy" autocomplete="off" @input="usernames[m.id]=($event.target as HTMLInputElement).value"></label><label>新密码<input v-model="passwords[m.id]" :disabled="busy" type="password" autocomplete="new-password"></label></div>
-        <div class="row"><button :disabled="busy||dirty||!savedMappings.has(m.id)" @click="protect(m)">{{state.local?'保存密码并停止共享':'保存密码'}}</button><button v-if="m.passwordHash" :disabled="busy" @click="m.passwordHash='';m.username='';delete usernames[m.id];delete passwords[m.id]">取消保护（保存后生效）</button></div>
       </details>
       <button class="danger" :disabled="busy" @click="config.mappings=config.mappings.filter(i=>i.id!==m.id)">移除映射</button>
       </div>

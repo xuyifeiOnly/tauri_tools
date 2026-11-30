@@ -1,4 +1,4 @@
-use crate::{config::Config, files::safe_path};
+use crate::{config::Config, secure_fs::SecureRoot};
 use serde::Serialize;
 use std::path::Path;
 
@@ -16,25 +16,17 @@ pub fn entries(c: &Config, id: &str, relative: &str) -> Result<Vec<Entry>, Strin
         .iter()
         .find(|m| m.id == id)
         .ok_or("目录尚未保存")?;
-    let root = Path::new(&m.local_path);
-    let dir = safe_path(root, relative).map_err(|_| "目录不可访问")?;
+    let root = SecureRoot::open(Path::new(&m.local_path)).map_err(|e| e.to_string())?;
+    let dir = root.open_relative(relative).map_err(|_| "目录不可访问")?;
     let mut result = Vec::new();
-    for item in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let item = item.map_err(|e| e.to_string())?;
-        let Ok(name) = item.file_name().into_string() else {
-            continue;
-        };
+    for item in dir.entries().map_err(|e| e.to_string())? {
+        let name = item.name;
         let path = if relative.is_empty() {
             name.clone()
         } else {
             format!("{relative}/{name}")
         };
-        let Ok(safe) = safe_path(root, &path) else {
-            continue;
-        };
-        let kind = std::fs::symlink_metadata(safe)
-            .map_err(|e| e.to_string())?
-            .file_type();
+        let kind = item.metadata.file_type();
         if !kind.is_dir() && !kind.is_file() {
             continue;
         }

@@ -1,5 +1,11 @@
-use crate::config::{Config, Mapping};
-use argon2::{password_hash::PasswordHash, Argon2, PasswordVerifier};
+use crate::config::Config;
+#[cfg(test)]
+use crate::config::Mapping;
+use crate::secure_fs::SecureRoot;
+use crate::{
+    access::AccessStore,
+    access_auth::{self, AuthScope},
+};
 use axum::{
     body::Body,
     extract::{Request, State},
@@ -7,12 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     Router,
 };
-use base64::Engine;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-use tower_http::services::ServeFile;
+use std::{path::Path, sync::Arc};
 
 #[cfg(test)]
 #[path = "markdown_http_tests.rs"]
@@ -24,58 +25,6 @@ pub fn escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
-}
-pub fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, ()> {
-    let root = root.canonicalize().map_err(|_| ())?;
-    let mut p = root.clone();
-    for part in relative.split('/').filter(|s| !s.is_empty()) {
-        if part.starts_with('.')
-            || part.contains(['\\', '\0'])
-            || part.ends_with(".pem")
-            || part.ends_with(".key")
-            || part.starts_with("id_rsa")
-            || part.starts_with("id_ed25519")
-        {
-            return Err(());
-        }
-        p.push(part);
-        if std::fs::symlink_metadata(&p)
-            .map_err(|_| ())?
-            .file_type()
-            .is_symlink()
-        {
-            return Err(());
-        }
-    }
-    if !p.canonicalize().map_err(|_| ())?.starts_with(root) {
-        return Err(());
-    }
-    Ok(p)
-}
-fn authorized(m: &Mapping, r: &Request) -> bool {
-    if m.password_hash.is_empty() {
-        return true;
-    }
-    let Some(value) = r
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Basic "))
-    else {
-        return false;
-    };
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(value) else {
-        return false;
-    };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return false;
-    };
-    let Some((u, p)) = text.split_once(':') else {
-        return false;
-    };
-    u == m.username
-        && PasswordHash::new(&m.password_hash)
-            .is_ok_and(|h| Argon2::default().verify_password(p.as_bytes(), &h).is_ok())
 }
 
 #[cfg(test)]
@@ -97,11 +46,27 @@ mod lan_tests {
             password_hash: "".into(),
         });
         async fn request(c: Config, url: &str, ip: &str) -> Response {
-            let mut r = Request::builder().uri(url).body(Body::empty()).unwrap();
+            let mut r = Request::builder()
+                .uri(url)
+                .header("X-Forwarded-For", "127.0.0.1")
+                .header(
+                    header::AUTHORIZATION,
+                    crate::access_auth_tests::fixture_header(),
+                )
+                .body(Body::empty())
+                .unwrap();
             r.extensions_mut().insert(axum::extract::ConnectInfo(
                 ip.parse::<std::net::SocketAddr>().unwrap(),
             ));
-            deliver(State(Arc::new((c, "instance".into()))), r).await
+            deliver(
+                State(Arc::new((
+                    c,
+                    "instance".into(),
+                    crate::access_auth_tests::trusted_fixture().await,
+                ))),
+                r,
+            )
+            .await
         }
         let url = "/my_mac/docs/%E4%B8%AD%E6%96%87%20%23.txt";
         assert_eq!(
@@ -123,11 +88,18 @@ mod lan_tests {
                 .status(),
             404
         );
+        assert_eq!(
+            request(c.clone(), "/my_mac/_health", "192.168.1.2:1234")
+                .await
+                .status(),
+            404
+        );
         c.mappings[0].password_hash = "invalid".into();
-        assert_eq!(request(c, url, "192.168.1.2:1234").await.status(), 401);
+        // Legacy per-directory password is retained but no longer participates in HTTP auth.
+        assert_eq!(request(c, url, "192.168.1.2:1234").await.status(), 200);
     }
 }
-fn html(body: String, head: bool) -> Response {
+pub(crate) fn html(body: String, head: bool) -> Response {
     let mut r = Response::new(Body::from(if head { String::new() } else { body }));
     r.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -140,18 +112,202 @@ fn html(body: String, head: bool) -> Response {
     r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
     r
 }
-pub fn router(c: Config, instance: String) -> Router {
-    Router::new()
-        .fallback(deliver)
-        .with_state(Arc::new((c, instance)))
+pub fn router(c: Config, instance: String, access: Arc<AccessStore>) -> Router {
+    let management = crate::share_management::ShareManagement::new(c.clone(), access.clone());
+    router_with_management(c, instance, access, management)
 }
-async fn deliver(State(state): State<Arc<(Config, String)>>, r: Request) -> Response {
+pub(crate) fn router_with_management(
+    c: Config,
+    instance: String,
+    access: Arc<AccessStore>,
+    management: crate::share_management::ShareManagement,
+) -> Router {
+    let auth = Arc::new(crate::web_auth::WebAuth::new(access.clone()));
+    Router::new()
+        .fallback(deliver_context)
+        .with_state((Arc::new((c, instance, access)), auth))
+        .layer(axum::Extension(management))
+}
+#[cfg(test)]
+pub(crate) async fn deliver(
+    State(state): State<Arc<(Config, String, Arc<AccessStore>)>>,
+    r: Request,
+) -> Response {
+    let auth = Arc::new(crate::web_auth::WebAuth::new(state.2.clone()));
+    deliver_context(State((state, auth)), r).await
+}
+async fn deliver_context(
+    State((state, auth)): State<(
+        Arc<(Config, String, Arc<AccessStore>)>,
+        Arc<crate::web_auth::WebAuth>,
+    )>,
+    mut r: Request,
+) -> Response {
+    let c = &state.0;
+    if crate::web_management::matches(c, &r) {
+        let service = r
+            .extensions()
+            .get::<crate::share_management::ShareManagement>()
+            .cloned();
+        return match service {
+            Some(service) => {
+                crate::web_management::dispatch(c, &state.2, &auth, &service, &mut r).await
+            }
+            None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        };
+    }
+    let raw = r.uri().path();
+    let health = raw == "/_health" || raw == format!("{}/_health", c.base_path);
+    let head = r.method() == "HEAD";
+    // A complete unprefixed share wins over base-path stripping, including when
+    // base_path itself is /_share. Keep the base root and health routes ordinary.
+    let direct_share = raw.strip_prefix("/_share/").is_some_and(|p| {
+        let token = p.split('/').next().unwrap_or("");
+        token.len() == 43
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    });
+    let prefix = if !direct_share && raw.starts_with(&(c.base_path.clone() + "/")) {
+        c.base_path.as_str()
+    } else {
+        ""
+    };
+    let local = raw.strip_prefix(prefix).unwrap_or(raw);
+    let sharing = crate::config::ensure_share_route_available(c).is_ok()
+        && !health
+        && raw != c.base_path
+        && raw != format!("{}/", c.base_path)
+        && (local == "/_share" || local.starts_with("/_share/"));
+    let mut response = if sharing {
+        let lan = r
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_none_or(|p| !p.0.ip().is_loopback());
+        let prefix = prefix.to_owned();
+        crate::share_routes::deliver_authenticated(
+            c,
+            &state.2,
+            &auth,
+            r,
+            &prefix,
+            lan,
+            &access_auth::now,
+        )
+        .await
+    } else if health {
+        content(&state, r).await
+    } else {
+        // Do not issue forms/sessions for private mappings to LAN clients.
+        let lan = r
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_none_or(|p| !p.0.ip().is_loopback());
+        if lan
+            && local != "/"
+            && raw != c.base_path
+            && !c.mappings.iter().any(|m| {
+                m.enabled
+                    && m.allow_lan
+                    && percent_encoding::percent_decode_str(
+                        local
+                            .trim_start_matches('/')
+                            .split('/')
+                            .next()
+                            .unwrap_or(""),
+                    )
+                    .decode_utf8()
+                    .is_ok_and(|route| route == m.route)
+            })
+        {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        let grant = auth
+            .authorize(c, &mut r, AuthScope::Admin, &access_auth::now)
+            .await;
+        match grant {
+            Ok(grant) => {
+                // Basic remains read-only. A real loopback session is the only
+                // source of the renderer capability; share routes never reach it.
+                if !lan && auth.management_session(r.headers()).is_ok() {
+                    r.extensions_mut().insert(ManagementEnabled);
+                }
+                let response = content(&state, r).await;
+                if grant.is_current(&state.2, access_auth::now()) {
+                    response
+                } else {
+                    access_auth::AuthFailure::Unauthorized.response(&AuthScope::Admin)
+                }
+            }
+            Err(response) => response,
+        }
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+        .headers_mut()
+        .insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    response
+        .headers_mut()
+        // Preserve the auth renderer's native-form policy; content defaults to no-referrer.
+        .entry(header::REFERRER_POLICY)
+        .or_insert("no-referrer".parse().unwrap());
+    if head {
+        *response.body_mut() = Body::empty();
+    }
+    response
+}
+#[derive(Clone)]
+struct ManagementEnabled;
+#[cfg(test)]
+mod management_renderer_tests {
+    use super::*;
+    #[tokio::test]
+    async fn shell_requires_real_loopback_admin_session_not_basic_or_lan() {
+        let d = tempfile::tempdir().unwrap();
+        let access = AccessStore::load(d.path().join("access.json")).unwrap();
+        access
+            .set_admin("admin".into(), "password123".into())
+            .await
+            .unwrap();
+        let auth = Arc::new(crate::web_auth::WebAuth::new(access.clone()));
+        let cookie = auth.test_management_session();
+        let state = Arc::new((Config::default(), "test".into(), access));
+        for (peer, basic, expected) in [
+            ("127.0.0.1:1", false, true),
+            ("192.168.1.2:1", false, false),
+            ("127.0.0.1:1", true, false),
+        ] {
+            let mut builder = Request::builder().uri("/").header("cookie", &cookie);
+            if basic {
+                builder = builder.header("authorization", "Basic YWRtaW46cGFzc3dvcmQxMjM=");
+            }
+            let mut r = builder.body(Body::empty()).unwrap();
+            r.extensions_mut().insert(axum::extract::ConnectInfo(
+                peer.parse::<std::net::SocketAddr>().unwrap(),
+            ));
+            let response = deliver_context(State((state.clone(), auth.clone())), r).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let html = String::from_utf8(
+                axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap();
+            assert_eq!(html.contains("id=\"suixiang-management\""), expected);
+        }
+    }
+}
+async fn content(state: &(Config, String, Arc<AccessStore>), r: Request) -> Response {
     let c = &state.0;
     let lan = r
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .is_none_or(|peer| !peer.0.ip().is_loopback());
     let head = r.method() == "HEAD";
+    let managed = r.extensions().get::<ManagementEnabled>().is_some();
     if r.method() != "GET" && !head {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
@@ -182,6 +338,23 @@ async fn deliver(State(state): State<Arc<(Config, String)>>, r: Request) -> Resp
         } else {
             "/".into()
         };
+        let targets = c
+            .mappings
+            .iter()
+            .filter(|m| m.enabled)
+            .map(|m| crate::web_management_page::Target {
+                href: format!("{home}{}/", crate::listing::encoded(&m.route)),
+                mapping_id: m.id.clone(),
+                relative: String::new(),
+                name: m.name.clone(),
+            })
+            .collect();
+        let links = managed.then(|| crate::web_management_page::ManagementLinks {
+            endpoint: crate::web_management::endpoint(c),
+            workspace: crate::web_management::workspace_url(c),
+            current: None,
+            targets,
+        });
         let entries = c
             .mappings
             .iter()
@@ -191,10 +364,10 @@ async fn deliver(State(state): State<Arc<(Config, String)>>, r: Request) -> Resp
                 href: format!("{home}{}/", crate::listing::encoded(&m.route)),
                 directory: true,
                 size: None,
-                protected: !m.password_hash.is_empty(),
+                protected: true,
             })
             .collect();
-        return html(
+        return crate::web_management_page::response(
             crate::listing::render(
                 "共享目录",
                 &[("共享目录".into(), home)],
@@ -202,6 +375,7 @@ async fn deliver(State(state): State<Arc<(Config, String)>>, r: Request) -> Resp
                 entries,
                 true,
             ),
+            links.as_ref(),
             head,
         );
     }
@@ -219,21 +393,19 @@ async fn deliver(State(state): State<Arc<(Config, String)>>, r: Request) -> Resp
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if !authorized(m, &r) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            [(
-                header::WWW_AUTHENTICATE,
-                format!("Basic realm=\"Suixiang {}\", charset=\"UTF-8\"", m.route),
-            )],
-            "需要目录用户名和密码",
-        )
-            .into_response();
+    let opened =
+        SecureRoot::open(Path::new(&m.local_path)).and_then(|root| root.open_relative(relative));
+    if opened
+        .as_ref()
+        .err()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::Unsupported)
+    {
+        return (StatusCode::NOT_IMPLEMENTED, "此平台尚不支持安全文件读取").into_response();
     }
-    let Ok(mut path) = safe_path(Path::new(&m.local_path), relative) else {
+    let Ok(mut resource) = opened else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if path.is_dir() {
+    if resource.metadata.is_dir() {
         if !raw.ends_with('/') {
             return (
                 StatusCode::TEMPORARY_REDIRECT,
@@ -241,28 +413,39 @@ async fn deliver(State(state): State<Arc<(Config, String)>>, r: Request) -> Resp
             )
                 .into_response();
         }
-        if let Ok(index) = safe_path(&path, "index.html") {
-            if index.is_file() {
-                path = index
+        if let Ok(index) = resource.open_relative("index.html") {
+            if index.metadata.is_file() {
+                resource = index
             }
         }
-        if path.is_dir() {
-            let Ok(entries) = std::fs::read_dir(&path) else {
+        if resource.metadata.is_dir() {
+            let Ok(entries) = resource.entries() else {
                 return StatusCode::FORBIDDEN.into_response();
             };
             let mut items = vec![];
-            for e in entries.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if safe_path(&path, &name).is_err() {
-                    continue;
-                }
-                let Ok(metadata) = e.metadata() else {
-                    continue;
-                };
-                if !metadata.is_dir() && !metadata.is_file() {
-                    continue;
-                }
+            let mut targets = vec![];
+            for e in entries {
+                let name = e.name;
+                let metadata = e.metadata;
                 let directory = metadata.is_dir();
+                targets.push(crate::web_management_page::Target {
+                    href: format!(
+                        "./{}{}",
+                        crate::listing::encoded(&name),
+                        if directory { "/" } else { "" }
+                    ),
+                    mapping_id: m.id.clone(),
+                    relative: format!(
+                        "{}{}",
+                        if relative.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{}/", relative.trim_end_matches('/'))
+                        },
+                        name
+                    ),
+                    name: name.clone(),
+                });
                 items.push(crate::listing::Entry {
                     href: format!(
                         "./{}{}",
@@ -295,59 +478,97 @@ async fn deliver(State(state): State<Arc<(Config, String)>>, r: Request) -> Resp
             }
             let title = crumbs.last().unwrap().0.clone();
             let parent = crumbs[crumbs.len() - 2].1.clone();
-            return html(
+            let links = managed.then(|| crate::web_management_page::ManagementLinks {
+                endpoint: crate::web_management::endpoint(c),
+                workspace: crate::web_management::workspace_url(c),
+                current: Some(crate::web_management_page::Target {
+                    href: String::new(),
+                    mapping_id: m.id.clone(),
+                    relative: relative.trim_end_matches('/').into(),
+                    name: title.clone(),
+                }),
+                targets,
+            });
+            return crate::web_management_page::response(
                 crate::listing::render(&title, &crumbs, Some(&parent), items, false),
+                links.as_ref(),
                 head,
             );
         }
     }
-    let markdown = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s.eq_ignore_ascii_case("md") || s.eq_ignore_ascii_case("markdown"));
-    let query = r.uri().query().unwrap_or("");
-    let download = query.split('&').any(|s| s == "download=1");
-    let raw_source = query.split('&').any(|s| s == "raw=1");
-    let tiff = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s.eq_ignore_ascii_case("tif") || s.eq_ignore_ascii_case("tiff"));
-    if tiff && !download && !raw_source {
-        return crate::image_preview::respond(&path, head).await;
-    }
-    if markdown && !download && !raw_source {
-        return crate::markdown::respond(&path, head).await;
-    }
-    let disposition = if (markdown || tiff) && download {
-        let filename = path.file_name().unwrap_or_default().to_string_lossy();
-        Some(format!(
-            "attachment; filename=\"download\"; filename*=UTF-8''{}",
-            percent_encoding::utf8_percent_encode(&filename, percent_encoding::NON_ALPHANUMERIC)
-        ))
-    } else {
-        None
-    };
-    let mut service = ServeFile::new(path);
-    match service.try_call(r).await {
-        Ok(res) => {
-            let mut res = res.map(Body::new);
-            if markdown {
-                res.headers_mut().insert(
-                    header::CONTENT_TYPE,
-                    "text/plain; charset=utf-8".parse().unwrap(),
-                );
-            }
-            if let Some(value) = disposition {
-                res.headers_mut()
-                    .insert(header::CONTENT_DISPOSITION, value.parse().unwrap());
-            }
-            res.headers_mut()
-                .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-            res.headers_mut()
-                .insert("x-content-type-options", "nosniff".parse().unwrap());
-            res
+    respond_resource(resource, &r, false).await
+}
+
+/// Shared handle-only preview/raw/download dispatch. Sharing uses an inline MIME allowlist.
+pub(crate) fn respond_resource(
+    resource: crate::secure_fs::OpenedResource,
+    r: &Request,
+    sharing: bool,
+) -> impl std::future::Future<Output = Response> + Send + 'static {
+    let mut copy = Request::new(Body::empty());
+    *copy.method_mut() = r.method().clone();
+    *copy.uri_mut() = r.uri().clone();
+    *copy.headers_mut() = r.headers().clone();
+    let r = copy;
+    async move {
+        let head = r.method() == "HEAD";
+        let path = Path::new(&resource.name);
+        let markdown = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("md") || s.eq_ignore_ascii_case("markdown"));
+        let query = r.uri().query().unwrap_or("");
+        let download = query.split('&').any(|s| s == "download=1");
+        let raw_source = query.split('&').any(|s| s == "raw=1");
+        let tiff = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("tif") || s.eq_ignore_ascii_case("tiff"));
+        if tiff && !download && !raw_source {
+            return crate::image_preview::respond_open(resource.file, head).await;
         }
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        if markdown && !download && !raw_source {
+            return crate::markdown::respond_open(resource.file, resource.name, head).await;
+        }
+        let mime = mime_guess::from_path(path).first_or_octet_stream();
+        let passive = matches!(
+            mime.essence_str(),
+            "text/plain"
+                | "image/png"
+                | "image/jpeg"
+                | "image/gif"
+                | "image/webp"
+                | "image/avif"
+                | "image/bmp"
+                | "image/tiff"
+                | "audio/mpeg"
+                | "audio/wav"
+                | "video/mp4"
+                | "video/webm"
+        );
+        // User-approved trusted HTML compatibility, not a general active-MIME exemption.
+        let trusted_html = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("html") || s.eq_ignore_ascii_case("htm"));
+        let attachment = ((sharing || markdown || tiff) && download)
+            || (sharing && !markdown && !tiff && !passive && !trusted_html);
+        let mut response = crate::file_response::respond(resource, &r, attachment).await;
+        if sharing && attachment {
+            response.headers_mut().insert(
+                header::CONTENT_SECURITY_POLICY,
+                "sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+                    .parse()
+                    .unwrap(),
+            );
+        }
+        if markdown {
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                "text/plain; charset=utf-8".parse().unwrap(),
+            );
+        }
+        response
     }
 }
 #[cfg(test)]
@@ -357,21 +578,22 @@ mod tests {
     fn path_boundary() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("ok.txt"), "ok").unwrap();
-        assert!(safe_path(d.path(), "ok.txt").is_ok());
-        assert!(safe_path(d.path(), "../secret").is_err());
+        let root = SecureRoot::open(d.path()).unwrap();
+        assert!(root.open_relative("ok.txt").is_ok());
+        assert!(root.open_relative("../secret").is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/etc/passwd", d.path().join("escape")).unwrap();
-            assert!(safe_path(d.path(), "escape").is_err());
+            assert!(root.open_relative("escape").is_err());
         }
-        assert!(safe_path(d.path(), ".ssh").is_err())
+        assert!(root.open_relative(".ssh").is_err())
     }
 }
 
 #[cfg(test)]
 mod http_tests {
     use super::*;
-    use argon2::{password_hash::SaltString, PasswordHasher};
+    use argon2::{password_hash::SaltString, Argon2, PasswordHasher};
     #[tokio::test]
     async fn serves_local_public_prefix_and_protects_every_resource() {
         let dir = tempfile::tempdir().unwrap();
@@ -393,10 +615,11 @@ mod http_tests {
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        let access = crate::access_auth_tests::trusted_fixture().await;
         let task = tokio::spawn(async move {
             axum::serve(
                 listener,
-                router(c, "instance".into())
+                router(c, "instance".into(), access)
                     .into_make_service_with_connect_info::<std::net::SocketAddr>(),
             )
             .await
@@ -417,7 +640,7 @@ mod http_tests {
         }
         let response = client
             .get(format!("{base}/docs/"))
-            .basic_auth("alice", Some("password123"))
+            .basic_auth("admin", Some("password123"))
             .send()
             .await
             .unwrap();
@@ -425,7 +648,7 @@ mod http_tests {
         assert_eq!(response.text().await.unwrap(), "hello tunnel");
         let response = client
             .get(format!("{base}/my_mac/docs/image.txt"))
-            .basic_auth("alice", Some("password123"))
+            .basic_auth("admin", Some("password123"))
             .header("Range", "bytes=0-1")
             .send()
             .await
@@ -439,7 +662,7 @@ mod http_tests {
                 .await
                 .unwrap()
                 .status(),
-            405
+            403 // Missing target CSRF cookie is rejected before type/body processing.
         );
         assert_eq!(
             client
