@@ -26,7 +26,7 @@ var SuixiangManagement = (() => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
   function paginate(items, page, pageSize) {
-    const size = [10, 20, 50].includes(pageSize) ? pageSize : 10;
+    const size = [10, 20, 50, 100].includes(pageSize) ? pageSize : 10;
     const pages = Math.max(1, Math.ceil(items.length / size));
     page = Math.min(pages, Math.max(1, Math.floor(page) || 1));
     return { items: items.slice((page - 1) * size, page * size), page, pages, total: items.length };
@@ -37,6 +37,24 @@ var SuixiangManagement = (() => {
     if (u.origin !== origin || u.username || u.password || u.search || u.hash) throw Error('链接格式无效');
     return u.href;
   }
+  /* 把 UA 压成「主浏览器 + 主版本」，完整串留作 title；命令行工具单独点名。 */
+  function browser(ua) {
+    if (!ua) return '未知客户端';
+    var s = String(ua), m;
+    if (/^curl\//i.test(s)) return 'curl';
+    if (/^Wget\//i.test(s)) return 'Wget';
+    if (/python-requests|python-urllib|aiohttp|httpx/i.test(s)) return 'Python 脚本';
+    if (/Go-http-client/i.test(s)) return 'Go 客户端';
+    if (/sqlmap|nikto|nmap|masscan|zgrab/i.test(s)) return '扫描工具';
+    if (/bot|crawler|spider/i.test(s)) return '爬虫';
+    if ((m = s.match(/Edg\/(\d+)/))) return 'Edge ' + m[1];
+    if ((m = s.match(/OPR\/(\d+)/))) return 'Opera ' + m[1];
+    if ((m = s.match(/Firefox\/(\d+)/))) return 'Firefox ' + m[1];
+    if ((m = s.match(/Chrome\/(\d+)/))) return 'Chrome ' + m[1];
+    if ((m = s.match(/Version\/(\d+)[\d.]* Safari/))) return 'Safari ' + m[1];
+    if (/Safari\//.test(s)) return 'Safari';
+    return s.slice(0, 40);
+  }
   function client(endpoint) {
     let revision = 0, busy = false, disposed = false;
     async function request(init) {
@@ -46,6 +64,14 @@ var SuixiangManagement = (() => {
     }
     return {
       async list() { const rev = revision; const r = await request({ method: 'GET' }); return !disposed && rev === revision ? r.shares : null; },
+      /* 访问日志是只读视图，与分享列表共用同一会话；kind 为空表示全部。 */
+      async visits(kind) {
+        const rev = revision;
+        const headers = { 'X-Suixiang-View': 'visits' };
+        if (kind) headers['X-Suixiang-Kind'] = kind;
+        const r = await request({ method: 'GET', headers });
+        return !disposed && rev === revision ? r : null;
+      },
       async mutate(command, input) {
         if (busy || disposed) throw Error('请等待当前操作完成');
         busy = true; const rev = ++revision;
@@ -63,5 +89,5 @@ var SuixiangManagement = (() => {
       get busy() { return busy; }
     };
   }
-  return { expiry, format, displayTime, paginate, status, link, client };
+  return { expiry, format, displayTime, paginate, status, link, browser, client };
 })();

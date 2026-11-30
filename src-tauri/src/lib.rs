@@ -31,6 +31,9 @@ mod share_management_tests;
 mod share_routes;
 #[cfg(all(test, unix))]
 mod share_routes_tests;
+mod visits;
+#[cfg(test)]
+mod visits_tests;
 mod web_auth;
 mod web_management;
 mod web_management_page;
@@ -189,6 +192,40 @@ async fn unchanged_config_keeps_local_service_running() {
         policy_bytes
     );
     assert!(state.access.as_ref().unwrap().snapshot().admin.is_some());
+}
+
+/// 日志必须真的挂在按运行时构建的路由链上：example 里的接线是手写的，
+/// 这条走 `Runtime::start_with_access`，覆盖真实装配路径。
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn local_service_records_visits_through_the_runtime_router() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let mut config = Config {
+        local_port: port,
+        base_path: "/my_mac".into(),
+        ..Config::default()
+    };
+    config.mappings.clear();
+    let dir = tempfile::tempdir().unwrap();
+    let access = access::AccessStore::load(dir.path().join("access.json")).unwrap();
+    access
+        .set_admin("admin".into(), "password123".into())
+        .await
+        .unwrap();
+    let mut runtime = runtime::Runtime::default();
+    runtime.start_with_access(config, access).await.unwrap();
+    // 未认证的普通路径会得到 401，正好落在「错误也要留痕」这一条上。
+    for _ in 0..2 {
+        let _ = reqwest::get(format!("http://127.0.0.1:{port}/nope")).await;
+    }
+    let (items, total, _) = runtime.visits.recent(10, None);
+    assert!(total >= 2, "访问日志没有记录任何请求");
+    assert!(items.iter().all(|v| v.ip == "127.0.0.1"));
+    assert!(items.iter().any(|v| v.status == 401 && v.kind == "auth"));
+    assert!(items.iter().all(|v| v.path == "/nope"));
+    let _ = runtime.stop().await;
 }
 #[tauri::command]
 async fn set_password(
@@ -362,11 +399,15 @@ pub fn run() {
             } else {
                 Config::default()
             };
+            // 访问日志跨本地服务重启保留，绑定到数据目录（文件权限 600）。
+            let mut local_runtime = runtime::Runtime::default();
+            local_runtime.visits =
+                std::sync::Arc::new(visits::VisitLog::at(data.join("visits.jsonl")));
             app.manage(AppState {
                 access: access::AccessStore::load(data.join("access.json")),
-                data,
+                data: data.clone(),
                 config: Mutex::new(c),
-                runtime: tokio::sync::Mutex::new(runtime::Runtime::default()),
+                runtime: tokio::sync::Mutex::new(local_runtime),
                 pending_host: Mutex::new(None),
                 exiting: AtomicBool::new(false),
                 exit_ready: AtomicBool::new(false),

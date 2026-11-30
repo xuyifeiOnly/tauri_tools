@@ -38,6 +38,8 @@ mod secure_fs;
 mod share_management;
 #[path = "../src/share_routes.rs"]
 mod share_routes;
+#[path = "../src/visits.rs"]
+mod visits;
 #[path = "../src/web_auth.rs"]
 mod web_auth;
 #[path = "../src/web_management.rs"]
@@ -105,6 +107,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         username: "legacy".into(),
         password_hash: "ignored-legacy".into(),
     });
+    // 预览用：灌几条有代表性的访问，便于核对日志表格与状态色。
+    let visits = std::sync::Arc::new(visits::VisitLog::memory());
+    {
+        let ts = visits::now();
+        let chrome = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        let safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+        for (ago, ip, ua, method, path, status, kind) in [
+            (30u64, "203.0.113.24", chrome, "GET", "/my_mac/", 200u16, "folder"),
+            (95, "203.0.113.24", chrome, "GET", "/my_mac/_share/8KSGkj4Fat8My2ow49Um-9v7U5VufbeFpAFbQv1m4q4/", 200, "share"),
+            (140, "198.51.100.7", safari, "GET", "/my_mac/_share/q_E0hHhZ6fUU8uDqzdhvJ-0FJCLLgH2b5EceFqfW-Bg/", 200, "share"),
+            (260, "192.0.2.55", "curl/8.7.1", "GET", "/wp-login.php", 404, "probe"),
+            (265, "192.0.2.55", "curl/8.7.1", "GET", "/.env", 404, "probe"),
+            (300, "192.0.2.55", "python-requests/2.32", "POST", "/my_mac/", 401, "auth"),
+            (640, "198.51.100.90", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0", "GET", "/my_mac/docs/report.pdf", 200, "folder"),
+            (1500, "203.0.113.24", chrome, "GET", "/my_mac/?v=1", 200, "folder"),
+            (3200, "192.0.2.55", "sqlmap/1.8.7#stable", "GET", "/?id=1%20AND%201=1", 404, "probe"),
+        ] {
+            visits.record(visits::Visit {
+                ts: ts.saturating_sub(ago), ip: ip.into(), ua: ua.into(),
+                method: method.into(), path: path.into(), status, kind: kind.into(), ms: 7,
+            });
+        }
+    }
+    let log_config = config.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     #[cfg(unix)]
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -255,6 +281,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(
         listener,
         files::router(config, "share-acceptance-fixture".into(), access)
+            .layer(axum::Extension(visits.clone()))
+            .layer(axum::middleware::from_fn_with_state(
+                (visits, log_config),
+                visits::record,
+            ))
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(async move {

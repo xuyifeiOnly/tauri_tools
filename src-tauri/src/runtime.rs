@@ -41,6 +41,8 @@ pub struct Runtime {
     public_check: Option<mpsc::Sender<oneshot::Sender<bool>>>,
     pub status: Arc<Mutex<Status>>,
     pub instance: String,
+    /// 访问日志，跨 start/stop 保留；默认纯内存，桌面端启动时绑定数据目录。
+    pub visits: std::sync::Arc<crate::visits::VisitLog>,
 }
 impl Default for Runtime {
     fn default() -> Self {
@@ -53,6 +55,7 @@ impl Default for Runtime {
             public_check: None,
             status: Arc::new(Mutex::new(Status::default())),
             instance: uuid::Uuid::new_v4().to_string(),
+            visits: std::sync::Arc::new(crate::visits::VisitLog::memory()),
         }
     }
 }
@@ -114,7 +117,16 @@ impl Runtime {
         self.file_stop = Some(stop);
         let management = crate::share_management::ShareManagement::new(c.clone(), access.clone());
         self.management = Some(management.clone());
-        let app = crate::files::router_with_management(c, self.instance.clone(), access, management).layer(
+        let visits = self.visits.clone();
+        let log_config = c.clone();
+        let app = crate::files::router_with_management(c, self.instance.clone(), access, management)
+            // 日志层放在取消层内、业务层外：能拿到最终状态码，也能识别关闭时的 503。
+            .layer(axum::Extension(visits.clone()))
+            .layer(axum::middleware::from_fn_with_state(
+                (visits, log_config),
+                crate::visits::record,
+            ))
+            .layer(
             axum::middleware::from_fn(move |request, next: axum::middleware::Next| {
                 let mut cancelled = cancelled.clone();
                 async move {

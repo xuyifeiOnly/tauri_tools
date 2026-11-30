@@ -6,10 +6,14 @@
   const dialog = $('share-dialog'), form = $('share-form'), password = $('share-password');
   const listHeading = $('share-list').querySelector('h1');
   listHeading.tabIndex = -1;
+  const visitHeading = $('visit-log').querySelector('h1');
+  if (visitHeading) visitHeading.tabIndex = -1;
   let shares = [], selected = null, operation = '', opener = null, revision = 0, disposed = false, loading = null, authFailed = false;
   let receiptSecret = '';
   let openerIdentity = null;
   let page = 1, pageSize = 10;
+  let visits = [], visitsAt = 0, visitMeta = { total: 0, dropped: 0, retentionDays: 30 };
+  let visitPage = 1, visitPageSize = 20, visitBusy = false;
   const now = () => Math.floor(Date.now() / 1000);
   const names = { active: '有效', expired: '过期', revoked: '撤销', unavailable: '映射失效' };
   function feedback(message) { $('management-feedback').textContent = message; }
@@ -100,6 +104,64 @@
     if (identity && !dialog.open) {
       const replacement = [...document.querySelectorAll('.share-actions button')].find(b => b.dataset.shareId === identity.id && b.dataset.shareAction === identity.action && !b.disabled);
       (replacement || listHeading).focus();
+    }
+  }
+  /* ---------- 访问日志 ---------- */
+  const severity = code => (code >= 500 ? 'err' : code >= 400 ? 'warn' : 'ok');
+  function visitClock(ts) {
+    const d = new Date(ts * 1000), pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+  function renderVisits() {
+    const host = $('visit-records');
+    if (!host) return;
+    host.textContent = '';
+    const q = $('visit-search').value.trim().toLocaleLowerCase();
+    const visible = visits.filter(v => !q || `${v.ip} ${v.path} ${v.ua}`.toLocaleLowerCase().includes(q));
+    const paged = api.paginate(visible, visitPage, visitPageSize);
+    visitPage = paged.page;
+    if (!visible.length) {
+      const empty = document.createElement('p');
+      empty.className = 'visit-empty';
+      empty.textContent = visits.length ? '没有匹配的记录。' : '还没有访问记录。有人打开公网入口或分享链接后，这里会出现。';
+      host.append(empty);
+    }
+    paged.items.forEach(v => {
+      const row = document.createElement('article');
+      row.className = 'visit-record';
+      const time = document.createElement('time');
+      time.textContent = visitClock(v.ts); time.title = api.format(v.ts);
+      const ip = document.createElement('span'); ip.className = 'visit-ip'; ip.textContent = v.ip || '未知';
+      const req = document.createElement('span'); req.className = 'visit-path'; req.textContent = v.method + ' ' + v.path; req.title = req.textContent;
+      const code = document.createElement('span'); code.className = 'visit-status ' + severity(v.status); code.textContent = String(v.status);
+      const ua = document.createElement('span'); ua.className = 'visit-ua'; ua.textContent = api.browser(v.ua); ua.title = v.ua || '';
+      row.append(time, ip, req, code, ua);
+      host.append(row);
+    });
+    $('visit-page-info').textContent = visible.length ? `第 ${paged.page} / ${paged.pages} 页，共 ${paged.total} 条` : '';
+    $('visit-page-prev').disabled = paged.page <= 1;
+    $('visit-page-next').disabled = paged.page >= paged.pages;
+    const notes = [];
+    if (visitMeta.total) notes.push(`保留 ${visitMeta.retentionDays} 天，当前 ${visitMeta.total} 条`);
+    if (visitMeta.dropped) notes.push(`更早的 ${visitMeta.dropped} 条已按容量上限清理`);
+    if (visitsAt) notes.push(`更新于 ${new Date(visitsAt * 1000).toLocaleTimeString()}`);
+    $('visit-note').textContent = notes.join(' · ');
+  }
+  async function loadVisits() {
+    if (visitBusy || authFailed || disposed) return;
+    visitBusy = true; $('visit-refresh').disabled = true;
+    try {
+      const result = await client.visits($('visit-filter').value || null);
+      if (disposed || !result) return;
+      visits = result.visits || [];
+      visitMeta = { total: result.total || 0, dropped: result.dropped || 0, retentionDays: result.retentionDays || 30 };
+      visitsAt = now();
+      renderVisits();
+    } catch (e) {
+      if (e.status === 401) { authFailed = true; lock(); }
+      feedback(e.message || String(e));
+    } finally {
+      visitBusy = false; $('visit-refresh').disabled = false;
     }
   }
   async function refresh() {
@@ -263,21 +325,39 @@
     }));
   }
   $('share-refresh').addEventListener('click', refresh);
+  if ($('visit-refresh')) {
+    $('visit-page-size').value = '20';
+    $('visit-refresh').addEventListener('click', loadVisits);
+    $('visit-filter').addEventListener('change', () => { visitPage = 1; void loadVisits(); });
+    $('visit-search').addEventListener('input', () => { visitPage = 1; renderVisits(); });
+    $('visit-page-size').addEventListener('change', () => { visitPageSize = Number($('visit-page-size').value); visitPage = 1; renderVisits(); });
+    ['prev', 'next'].forEach(direction => $('visit-page-' + direction).addEventListener('click', () => {
+      if (visitBusy) return;
+      visitPage += direction === 'next' ? 1 : -1; renderVisits();
+      if (visitHeading) visitHeading.focus();
+    }));
+  }
+
   // A same-URL hash link does not request the protected root again. Explicit
   // re-login reloads this root document, preserving its exact workspace hash;
   // it never repeats the failed management POST.
   $('management-login').addEventListener('click', e => { e.preventDefault(); location.reload(); });
   function view() {
-    close(); const list = location.hash === '#suixiang-shares';
-    $('file-view').hidden = list; $('share-list').hidden = !list;
+    close();
+    const sharesView = location.hash === '#suixiang-shares', visitsView = location.hash === '#suixiang-visits';
+    $('file-view').hidden = sharesView || visitsView;
+    $('share-list').hidden = !sharesView;
+    $('visit-log').hidden = !visitsView;
     document.querySelectorAll('.management-nav a[data-view]').forEach(a => {
-      if ((a.dataset.view === 'shares') === list) a.setAttribute('aria-current', 'page');
-      else a.removeAttribute('aria-current');
+      const v = a.dataset.view;
+      const on = (v === 'shares' && sharesView) || (v === 'visits' && visitsView) || (v === 'files' && !sharesView && !visitsView);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
-    if (list) void refresh();
+    if (sharesView) void refresh();
+    if (visitsView) void loadVisits();
   }
   window.addEventListener('hashchange', view);
-  window.addEventListener('pagehide', () => { disposed = true; close(); shares = []; client.dispose(); clearInterval(clock); });
+  window.addEventListener('pagehide', () => { disposed = true; close(); shares = []; visits = []; client.dispose(); clearInterval(clock); });
   // BFCache must reauthenticate/rebuild instead of restoring credentials or stale DTOs.
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
   let statusStamp = '';

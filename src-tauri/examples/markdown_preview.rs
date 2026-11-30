@@ -40,6 +40,8 @@ mod secure_fs;
 mod share_management;
 #[path = "../src/share_routes.rs"]
 mod share_routes;
+#[path = "../src/visits.rs"]
+mod visits;
 #[path = "../src/web_auth.rs"]
 mod web_auth;
 #[path = "../src/web_management.rs"]

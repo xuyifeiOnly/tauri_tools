@@ -201,6 +201,34 @@ async fn handle(
             );
             return response;
         }
+        // 访问日志是只读视图，和分享列表共用同一套会话与管理协议。
+        if r.headers()
+            .get("x-suixiang-view")
+            .is_some_and(|v| v == "visits")
+        {
+            let log = r
+                .extensions()
+                .get::<std::sync::Arc<crate::visits::VisitLog>>()
+                .cloned();
+            let kind = r
+                .headers()
+                .get("x-suixiang-kind")
+                .and_then(|v| v.to_str().ok())
+                .filter(|v| matches!(*v, "folder" | "share" | "app" | "auth" | "probe"));
+            let (visits, total, dropped) = match log {
+                Some(log) => log.recent(2000, kind),
+                None => (vec![], 0, 0),
+            };
+            return reply(
+                StatusCode::OK,
+                serde_json::json!({
+                    "visits": visits,
+                    "total": total,
+                    "dropped": dropped,
+                    "retentionDays": crate::visits::RETENTION_SECS / 86_400,
+                }),
+            );
+        }
         let list = match service.list() {
             Ok(list) => list,
             Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
