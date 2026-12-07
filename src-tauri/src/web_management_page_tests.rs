@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn renderer_is_nonce_bound_and_only_explicit_management_mode_has_controls() {
     let links = ManagementLinks {
+        lan: false,
         endpoint: "/my_mac/?__suixiang=management-v1".into(),
         workspace: "/my_mac/#suixiang-shares".into(),
         current: None,

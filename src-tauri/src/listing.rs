@@ -125,7 +125,12 @@ pub fn render(
         let (class, label) = kind(&e.name,e.directory);
         let tag = if home { if e.protected { "密码保护" } else { "无需密码" } } else { label };
         let badge = if home && e.protected { "badge protected" } else { "badge" };
-        format!("<li><a class=\"row\" href=\"{}\">{}<span class=\"name\">{}</span><span class=\"{badge}\">{tag}</span><span class=\"size\">{}</span><span class=\"chevron\" aria-hidden=\"true\">›</span></a></li>",escape(&e.href),icon(class),escape(&e.name),if home { "进入目录".into() } else { size(e.size) })
+        let open = if e.directory {
+            String::new()
+        } else {
+            " target=\"_blank\" rel=\"noopener noreferrer\"".into()
+        };
+        format!("<li><a class=\"row\" href=\"{}\"{}>{}<span class=\"name\">{}</span><span class=\"{badge}\">{tag}</span><span class=\"size\">{}</span><span class=\"chevron\" aria-hidden=\"true\">›</span></a></li>",escape(&e.href),open,icon(class),escape(&e.name),if home { "进入目录".into() } else { size(e.size) })
     }).collect::<String>();
     let empty = if count == 0 {
         format!(
@@ -187,5 +192,7 @@ mod tests {
         assert!(page.contains("&lt;目录&gt;"));
         assert!(page.contains("返回上级"));
         assert!(page.contains("href=\"/my_mac/\""));
+        assert!(page.contains("href=\"./a.pdf\" target=\"_blank\" rel=\"noopener noreferrer\""));
+        assert!(page.contains("href=\"./Z%20%26%20folder/\">"));
     }
 }

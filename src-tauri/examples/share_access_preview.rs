@@ -21,6 +21,8 @@ mod credentials;
 mod file_response;
 #[path = "../src/files.rs"]
 mod files;
+#[path = "../src/geo.rs"]
+mod geo;
 #[path = "../src/image_preview.rs"]
 mod image_preview;
 #[path = "../src/listing.rs"]
@@ -61,6 +63,8 @@ fn now() -> u64 {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Explicit opt-in for isolated LAN acceptance; default remains loopback-only.
+    let lan = std::env::args().any(|arg| arg == "--lan");
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("files");
     std::fs::create_dir_all(root.join("文档/子目录"))?;
@@ -103,10 +107,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         local_path: root.to_string_lossy().into(),
         route: "docs".into(),
         enabled: true,
-        allow_lan: false,
+        allow_lan: lan,
         username: "legacy".into(),
         password_hash: "ignored-legacy".into(),
     });
+    // 归属地预览：预置缓存让验收截图不依赖外网；下面两条本机/局域网
+    // fixture 记录会在写入时被过滤，用来核对「日志只存公网访问」。
+    let geo_path = dir.path().join("geo.json");
+    let geo_ts = visits::now();
+    std::fs::write(
+        &geo_path,
+        serde_json::json!({
+            "203.0.113.24": {"ip":"203.0.113.24","country":"中国","region":"广东","city":"深圳","isp":"中国电信","source":"ip.sb","ts":geo_ts},
+            "198.51.100.7": {"ip":"198.51.100.7","country":"中国","region":"北京","city":"北京","isp":"中国联通","source":"ip.sb","ts":geo_ts},
+            "192.0.2.55": {"ip":"192.0.2.55","country":"美国","region":"California","city":"Mountain View","isp":"Google LLC","source":"ip.sb","ts":geo_ts},
+            "198.51.100.90": {"ip":"198.51.100.90","country":"日本","region":"东京","city":"东京","isp":"Amazon","source":"iplocation.net","ts":geo_ts}
+        })
+        .to_string(),
+    )?;
+    let geo = std::sync::Arc::new(geo::GeoLookup::at(geo_path));
     // 预览用：灌几条有代表性的访问，便于核对日志表格与状态色。
     let visits = std::sync::Arc::new(visits::VisitLog::memory());
     {
@@ -122,6 +141,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             (300, "192.0.2.55", "python-requests/2.32", "POST", "/my_mac/", 401, "auth"),
             (640, "198.51.100.90", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0", "GET", "/my_mac/docs/report.pdf", 200, "folder"),
             (1500, "203.0.113.24", chrome, "GET", "/my_mac/?v=1", 200, "folder"),
+            (1700, "192.168.1.23", chrome, "GET", "/my_mac/docs/", 200, "folder"),
+            (1800, "127.0.0.1", chrome, "GET", "/my_mac/", 200, "folder"),
             (3200, "192.0.2.55", "sqlmap/1.8.7#stable", "GET", "/?id=1%20AND%201=1", 404, "probe"),
         ] {
             visits.record(visits::Visit {
@@ -131,7 +152,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let log_config = config.clone();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let listener =
+        tokio::net::TcpListener::bind(if lan { "0.0.0.0:0" } else { "127.0.0.1:0" }).await?;
     #[cfg(unix)]
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let base = format!("http://{}", listener.local_addr()?);
@@ -281,6 +303,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(
         listener,
         files::router(config, "share-acceptance-fixture".into(), access)
+            .layer(axum::Extension(geo.clone()))
             .layer(axum::Extension(visits.clone()))
             .layer(axum::middleware::from_fn_with_state(
                 (visits, log_config),

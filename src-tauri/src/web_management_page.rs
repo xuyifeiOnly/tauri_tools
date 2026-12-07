@@ -8,6 +8,7 @@ pub(crate) struct Target {
     pub name: String,
 }
 pub(crate) struct ManagementLinks {
+    pub lan: bool,
     pub endpoint: String,
     pub workspace: String,
     pub current: Option<Target>,
@@ -42,11 +43,24 @@ pub(crate) fn enhance(mut body: String, links: &ManagementLinks) -> Page {
         "<nav class=\"share-pagination\" aria-label=\"分享分页\"><span id=\"share-page-info\" role=\"status\" aria-live=\"polite\"></span><label>每页 <select id=\"share-page-size\"><option value=\"10\">10 条</option><option value=\"20\">20 条</option><option value=\"50\">50 条</option></select></label><button id=\"share-page-prev\" type=\"button\">上一页</button><button id=\"share-page-next\" type=\"button\">下一页</button></nav></section>",
         "<section id=\"visit-log\" aria-label=\"访问日志\" hidden><div class=\"share-list-toolbar\"><h1>访问日志</h1><div class=\"share-filters\">",
         "<label><span class=\"control-label\">类型</span><select id=\"visit-filter\"><option value=\"\">全部</option><option value=\"auth\">认证失败</option><option value=\"probe\">探测 404</option><option value=\"share\">分享访问</option><option value=\"app\">端口映射</option><option value=\"folder\">目录浏览</option></select></label>",
-        "<label><span class=\"control-label\">筛选</span><input id=\"visit-search\" type=\"search\" placeholder=\"IP 或地址\"></label><button id=\"visit-refresh\" type=\"button\">刷新</button></div></div>",
+        "<label><span class=\"control-label\">筛选</span><input id=\"visit-search\" type=\"search\" placeholder=\"IP、地址或归属地\"></label><button id=\"visit-refresh\" type=\"button\">刷新</button>",
+        "<button id=\"visit-geo-toggle\" type=\"button\" aria-pressed=\"true\">归属地：开</button><button id=\"visit-geo-refresh\" type=\"button\">查询归属地</button></div></div>",
+        "<p class=\"visit-geo-note\" id=\"visit-geo-note\">仅保存公网访问；本机与局域网请求不写入日志，归属地只查询公网 IP。</p>",
         "<p class=\"visit-note\" id=\"visit-note\" role=\"status\" aria-live=\"polite\"></p>",
-        "<div class=\"visit-columns\" aria-hidden=\"true\"><span>时间</span><span>来源 IP</span><span>请求</span><span>状态</span><span>浏览器</span></div><div id=\"visit-records\"></div>",
+        "<div class=\"visit-columns\" aria-hidden=\"true\"><span>时间</span><span>来源 IP</span><span>归属地</span><span>请求</span><span>状态</span><span>浏览器</span></div><div id=\"visit-records\"></div>",
         "<nav class=\"share-pagination\" aria-label=\"日志分页\"><span id=\"visit-page-info\" role=\"status\" aria-live=\"polite\"></span><label>每页 <select id=\"visit-page-size\"><option value=\"20\">20 条</option><option value=\"50\">50 条</option><option value=\"100\">100 条</option></select></label><button id=\"visit-page-prev\" type=\"button\">上一页</button><button id=\"visit-page-next\" type=\"button\">下一页</button></nav></section></div><div id=\"file-view\">"
     ), escape(home), escape(&links.workspace), escape(&format!("{home}#suixiang-visits")), escape(&links.endpoint), escape(&links.workspace));
+    let navigation = if links.lan {
+        navigation.replace(
+            &format!(
+                "<a data-view=\"visits\" href=\"{}\">访问日志</a>",
+                escape(&format!("{home}#suixiang-visits"))
+            ),
+            "",
+        )
+    } else {
+        navigation
+    };
     body = body.replacen("<main>", &format!("<main>{navigation}"), 1);
     let current = links
         .current

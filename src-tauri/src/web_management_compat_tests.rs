@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn authenticated_lan_cannot_list_challenge_or_any_write() {
+async fn authenticated_public_peer_cannot_list_challenge_or_any_write() {
     let d = tempfile::tempdir().unwrap();
     let store = AccessStore::load(d.path().join("access.json")).unwrap();
     store
@@ -27,7 +27,7 @@ async fn authenticated_lan_cannot_list_challenge_or_any_write() {
                 .body(Body::empty())
                 .unwrap();
             r.extensions_mut().insert(ConnectInfo(
-                "192.168.1.2:3456".parse::<std::net::SocketAddr>().unwrap(),
+                "8.8.8.8:3456".parse::<std::net::SocketAddr>().unwrap(),
             ));
             assert_eq!(
                 crate::web_management::dispatch(&c, &store, &auth, &service, &mut r)

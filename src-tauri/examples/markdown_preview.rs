@@ -22,6 +22,8 @@ mod credentials;
 mod file_response;
 #[path = "../src/files.rs"]
 mod files;
+#[path = "../src/geo.rs"]
+mod geo;
 #[path = "../src/image_preview.rs"]
 mod image_preview;
 #[path = "../src/listing.rs"]

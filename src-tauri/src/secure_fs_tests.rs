@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use std::io::Read;
 
 #[test]
@@ -183,27 +184,4 @@ fn final_component_swap_never_reads_outside() {
     }
     stop.store(true, Ordering::Relaxed);
     worker.join().unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_reparse_and_regular_roots_fail_closed() {
-    let d = tempfile::tempdir().unwrap();
-    assert_eq!(
-        SecureRoot::open(d.path()).err().unwrap().kind(),
-        std::io::ErrorKind::Unsupported
-    );
-    let junction = d.path().join("junction");
-    let result = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(&junction)
-        .arg(d.path())
-        .output()
-        .unwrap();
-    assert!(result.status.success());
-    assert_eq!(
-        SecureRoot::open(&junction).err().unwrap().kind(),
-        std::io::ErrorKind::Unsupported
-    );
-    std::fs::remove_dir(junction).unwrap();
 }

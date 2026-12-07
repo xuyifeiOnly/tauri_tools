@@ -14,6 +14,9 @@
   let page = 1, pageSize = 10;
   let visits = [], visitsAt = 0, visitMeta = { total: 0, dropped: 0, retentionDays: 30 };
   let visitPage = 1, visitPageSize = 20, visitBusy = false;
+  /* 日志只存公网访问；开关记住用户是否允许向第三方接口发 IP。 */
+  let geoMap = {}, geoFailed = new Set(), geoBusy = false, geoAuto = true;
+  try { geoAuto = localStorage.getItem('suixiang-geo') !== 'off'; } catch { geoAuto = true; }
   const now = () => Math.floor(Date.now() / 1000);
   const names = { active: '有效', expired: '过期', revoked: '撤销', unavailable: '映射失效' };
   function feedback(message) { $('management-feedback').textContent = message; }
@@ -112,18 +115,36 @@
     const d = new Date(ts * 1000), pad = n => String(n).padStart(2, '0');
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
+  /* 日志里只有公网访问，每条都可以查归属地，不再区分内外网。 */
+  function geoCell(v) {
+    const span = document.createElement('span'); span.className = 'visit-geo';
+    const g = geoMap[v.ip];
+    if (g) {
+      const label = api.geoText(g) || '未知地区';
+      span.textContent = label;
+      span.title = [label, g.isp, '来源：' + (g.source || '未知')].filter(Boolean).join(' · ');
+    } else if (geoFailed.has(v.ip)) {
+      span.classList.add('err'); span.textContent = '查询失败';
+      span.title = '归属地接口暂不可用，可点「查询归属地」重试';
+    } else {
+      span.classList.add('pending'); span.textContent = geoAuto ? '查询中…' : '未查询';
+      span.title = geoAuto ? '正在查询公网归属地' : '已关闭自动查询，可点「查询归属地」手动查询';
+    }
+    return span;
+  }
   function renderVisits() {
     const host = $('visit-records');
     if (!host) return;
     host.textContent = '';
     const q = $('visit-search').value.trim().toLocaleLowerCase();
-    const visible = visits.filter(v => !q || `${v.ip} ${v.path} ${v.ua}`.toLocaleLowerCase().includes(q));
+    const visible = visits.filter(v =>
+      !q || `${v.ip} ${v.path} ${v.ua} ${api.geoText(geoMap[v.ip])}`.toLocaleLowerCase().includes(q));
     const paged = api.paginate(visible, visitPage, visitPageSize);
     visitPage = paged.page;
     if (!visible.length) {
       const empty = document.createElement('p');
       empty.className = 'visit-empty';
-      empty.textContent = visits.length ? '没有匹配的记录。' : '还没有访问记录。有人打开公网入口或分享链接后，这里会出现。';
+      empty.textContent = visits.length ? '没有匹配的记录。' : '还没有公网访问记录。若入口没转发 X-Forwarded-For，请求会被识别为本机而不记录。';
       host.append(empty);
     }
     paged.items.forEach(v => {
@@ -131,11 +152,12 @@
       row.className = 'visit-record';
       const time = document.createElement('time');
       time.textContent = visitClock(v.ts); time.title = api.format(v.ts);
-      const ip = document.createElement('span'); ip.className = 'visit-ip'; ip.textContent = v.ip || '未知';
+      const ip = document.createElement('span'); ip.className = 'visit-ip';
+      ip.textContent = v.ip || '未知'; ip.title = v.ip || '';
       const req = document.createElement('span'); req.className = 'visit-path'; req.textContent = v.method + ' ' + v.path; req.title = req.textContent;
       const code = document.createElement('span'); code.className = 'visit-status ' + severity(v.status); code.textContent = String(v.status);
       const ua = document.createElement('span'); ua.className = 'visit-ua'; ua.textContent = api.browser(v.ua); ua.title = v.ua || '';
-      row.append(time, ip, req, code, ua);
+      row.append(time, ip, geoCell(v), req, code, ua);
       host.append(row);
     });
     $('visit-page-info').textContent = visible.length ? `第 ${paged.page} / ${paged.pages} 页，共 ${paged.total} 条` : '';
@@ -146,6 +168,33 @@
     if (visitMeta.dropped) notes.push(`更早的 ${visitMeta.dropped} 条已按容量上限清理`);
     if (visitsAt) notes.push(`更新于 ${new Date(visitsAt * 1000).toLocaleTimeString()}`);
     $('visit-note').textContent = notes.join(' · ');
+    // 每次渲染都补查尚未有结果的公网 IP；多页时会一批批补齐，失败 IP 不再重试。
+    if (geoAuto && !disposed && !authFailed && !$('visit-log').hidden) void ensureGeo();
+  }
+  async function ensureGeo(force = false) {
+    if (geoBusy || disposed || authFailed || (!geoAuto && !force)) return;
+    // 日志本身只含公网 IP；这里再兜一次底，任何非公网地址都不送去查询。
+    const wanted = [...new Set(visits.map(v => v.ip).filter(Boolean))]
+      .filter(ip => api.isPublic(ip) && !geoMap[ip] && !geoFailed.has(ip))
+      .slice(0, 24);
+    if (!wanted.length) return;
+    geoBusy = true;
+    const toggle = $('visit-geo-toggle');
+    if (toggle) toggle.disabled = true;
+    try {
+      const result = await client.geo(wanted);
+      if (disposed || !result) return;
+      Object.assign(geoMap, result.geo || {});
+      (result.failed || []).forEach(ip => geoFailed.add(ip));
+    } catch (e) {
+      if (e.status === 401) { authFailed = true; lock(); }
+      else feedback(e.message || String(e));
+    } finally {
+      geoBusy = false;
+      if (toggle) toggle.disabled = false;
+      // 放在 busy 释放之后渲染，下一批公网 IP 才能接着补查。
+      if (!disposed) renderVisits();
+    }
   }
   async function loadVisits() {
     if (visitBusy || authFailed || disposed) return;
@@ -331,6 +380,28 @@
     $('visit-filter').addEventListener('change', () => { visitPage = 1; void loadVisits(); });
     $('visit-search').addEventListener('input', () => { visitPage = 1; renderVisits(); });
     $('visit-page-size').addEventListener('change', () => { visitPageSize = Number($('visit-page-size').value); visitPage = 1; renderVisits(); });
+    const geoToggle = $('visit-geo-toggle');
+    if (geoToggle) {
+      const syncGeo = () => {
+        geoToggle.textContent = geoAuto ? '归属地：开' : '归属地：关';
+        geoToggle.setAttribute('aria-pressed', String(geoAuto));
+        $('visit-geo-note').textContent = geoAuto
+          ? '已开启：仅保存公网访问，对日志里的 IP 查询归属地（ip.sb / iplocation.net），只发送 IP；本机与局域网请求不写入日志。'
+          : '已关闭：不再向第三方接口发送 IP，可点「查询归属地」手动查一次。';
+      };
+      syncGeo();
+      geoToggle.addEventListener('click', () => {
+        geoAuto = !geoAuto;
+        try { localStorage.setItem('suixiang-geo', geoAuto ? 'on' : 'off'); } catch { /* 隐私模式下忽略 */ }
+        syncGeo();
+        if (geoAuto) void ensureGeo(); else renderVisits();
+      });
+      $('visit-geo-refresh').addEventListener('click', () => {
+        geoFailed.clear();
+        feedback('正在查询公网 IP 归属地…');
+        void ensureGeo(true);
+      });
+    }
     ['prev', 'next'].forEach(direction => $('visit-page-' + direction).addEventListener('click', () => {
       if (visitBusy) return;
       visitPage += direction === 'next' ? 1 : -1; renderVisits();
@@ -357,7 +428,7 @@
     if (visitsView) void loadVisits();
   }
   window.addEventListener('hashchange', view);
-  window.addEventListener('pagehide', () => { disposed = true; close(); shares = []; visits = []; client.dispose(); clearInterval(clock); });
+  window.addEventListener('pagehide', () => { disposed = true; close(); shares = []; visits = []; geoMap = {}; geoFailed.clear(); client.dispose(); clearInterval(clock); });
   // BFCache must reauthenticate/rebuild instead of restoring credentials or stale DTOs.
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
   let statusStamp = '';

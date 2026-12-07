@@ -52,7 +52,7 @@ for (const clipboardMode of ['denied', 'missing', 'legacy-failed', 'modern'] as 
     focus() {} select() { this.selected = true } showModal() { this.open = true } close() { this.open = false }
     querySelector() { return this } querySelectorAll() { return [] } getClientRects() { return [1] }
   }
-  const ids = ['suixiang-management', 'share-dialog', 'share-form', 'share-password', 'share-password-toggle', 'share-new-password', 'share-link', 'share-copy-note', 'share-receipt', 'share-receipt-password', 'share-submit', 'share-editor', 'share-cancel', 'share-dialog-title', 'share-target-label', 'share-name', 'share-expiry', 'share-custom', 'share-password-mode', 'share-custom-label', 'share-password-fields', 'share-time-note', 'share-form-error', 'share-scope-note', 'management-feedback', 'management-login', 'share-records', 'share-search', 'share-filter', 'share-refresh', 'share-copy-link', 'share-copy-password', 'file-view', 'share-list', 'transport-note']
+  const ids = ['suixiang-management', 'share-dialog', 'share-form', 'share-password', 'share-password-toggle', 'share-new-password', 'share-link', 'share-copy-note', 'share-receipt', 'share-receipt-password', 'share-submit', 'share-editor', 'share-cancel', 'share-dialog-title', 'share-target-label', 'share-name', 'share-expiry', 'share-custom', 'share-password-mode', 'share-custom-label', 'share-password-fields', 'share-time-note', 'share-form-error', 'share-scope-note', 'management-feedback', 'management-login', 'share-records', 'share-search', 'share-filter', 'share-refresh', 'share-copy-link', 'share-copy-password', 'file-view', 'share-list', 'transport-note', 'visit-log', 'visit-records', 'visit-search', 'visit-filter', 'visit-refresh', 'visit-note', 'visit-geo-note', 'visit-geo-toggle', 'visit-geo-refresh', 'visit-page-info', 'visit-page-prev', 'visit-page-next', 'visit-page-size']
   const elements: any = Object.fromEntries(ids.map(id => [id, new Element()]))
   elements['suixiang-management'].dataset.endpoint = '/?__suixiang=management-v1'
   const target = new Element(); target.dataset = { mapping: 'docs', relative: '报告%#?.txt', name: '报告' }
@@ -101,6 +101,24 @@ for (const clipboardMode of ['denied', 'missing', 'legacy-failed', 'modern'] as 
   elements['management-login'].events.click({ preventDefault() {} })
   expect(reloads).toBe(1)
   events.pagehide(); expect(elements['share-link'].value).toBe('')
+})
+
+test('geo lookups only accept public IPs and never receive LAN addresses', async () => {
+  const calls: any[] = []
+  const api = core(async (_url: string, init: any) => {
+    calls.push(init)
+    return { ok: true, json: async () => ({ geo: { '8.8.8.8': { ip: '8.8.8.8', country: '美国', region: 'California', city: 'Mountain View', isp: 'Google', source: 'ip.sb' } }, failed: [] }) }
+  })
+  for (const s of ['127.0.0.1', '192.168.1.2', '10.0.0.1', '172.16.0.1', '169.254.1.1', '100.64.0.1', '::1', '::ffff:127.0.0.1', 'fc00::1', 'fe80::1', '0.0.0.0', '224.0.0.1']) expect(api.isPublic(s)).toBe(false)
+  for (const s of ['8.8.8.8', '1.1.1.1', '172.32.0.1', '2001:4860:4860::8888']) expect(api.isPublic(s)).toBe(true)
+  expect(api.isPublic('not-an-ip')).toBe(false)
+  expect(api.geoText({ country: '中国', region: '广东', city: '深圳' })).toBe('中国 · 广东 · 深圳')
+  expect(api.geoText(null)).toBe('')
+  const c = api.client('/?__suixiang=management-v1')
+  const r = await c.geo(['8.8.8.8'])
+  expect(calls[0].headers['X-Suixiang-View']).toBe('geo')
+  expect(calls[0].headers['X-Suixiang-Ips']).toBe('8.8.8.8')
+  expect(r.geo['8.8.8.8'].country).toBe('美国')
 })
 
 test('DST gaps rejected and repeated time reports actual offset in controlled timezone', () => {

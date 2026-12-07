@@ -73,35 +73,45 @@ body:has(#suixiang-management) .readonly{display:none}
 
 /* 访问日志：紧凑等宽行，错误状态用色块区分，便于扫一眼看出异常。 */
 #visit-log h1{font-size:20px;line-height:1.4;margin:0;white-space:nowrap}
+.visit-geo-note{font-size:12px;color:var(--muted);margin:0 0 6px;line-height:1.5}
 .visit-note{font-size:12px;color:var(--muted);margin:0 0 8px;font-variant-numeric:tabular-nums}
-.visit-columns,.visit-record{display:grid;grid-template-columns:116px 130px minmax(0,1fr) 54px 132px;gap:12px;align-items:center;padding:8px 12px}
+.visit-columns,.visit-record{display:grid;grid-template-columns:116px 140px 210px minmax(0,1fr) 54px 132px;gap:12px;align-items:center;padding:8px 12px}
 .visit-columns{font-size:12px;color:var(--muted);background:var(--hover);border:1px solid var(--line);border-radius:8px 8px 0 0}
 .visit-record{border:1px solid var(--line);border-top:0;background:var(--surface);margin:0;min-height:50px;font-size:13px}
 .visit-record:last-child{border-radius:0 0 8px 8px}
 .visit-record time{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}
 .visit-ip,.visit-path{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.visit-geo{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.visit-geo.pending{color:var(--muted)}
+.visit-geo.err{color:#b91c1c}
 .visit-ua{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .visit-status{font-size:12px;font-weight:600;justify-self:start;padding:2px 7px;border-radius:4px;font-variant-numeric:tabular-nums}
 .visit-status.ok{color:var(--blue);background:var(--icon-bg)}
 .visit-status.warn{color:#b45309;background:#fef3c7}
 .visit-status.err{color:#b91c1c;background:#fee2e2}
 .visit-empty{padding:28px 12px;text-align:center;color:var(--muted);font-size:13px;border:1px solid var(--line);border-radius:0 0 8px 8px}
-@media(prefers-color-scheme:dark){.visit-status.warn{color:#fcd34d;background:#3f2d09}.visit-status.err{color:#fca5a5;background:#3f1212}}
+@media(prefers-color-scheme:dark){.visit-status.warn{color:#fcd34d;background:#3f2d09}.visit-status.err{color:#fca5a5;background:#3f1212}.visit-geo.err{color:#fca5a5}}
 @media(max-width:1000px){
   .visit-columns{display:none}
   .visit-record{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;border-top:1px solid var(--line);border-radius:8px;margin:8px 0;padding:10px 12px}
   .visit-record time{grid-column:1;grid-row:1}
-  .visit-ip{grid-column:1;grid-row:2}
-  .visit-path{grid-column:1 / -1;grid-row:3;white-space:normal;overflow-wrap:anywhere}
   .visit-status{grid-column:2;grid-row:1;justify-self:end}
+  .visit-ip{grid-column:1;grid-row:2}
   .visit-ua{grid-column:2;grid-row:2;justify-self:end;max-width:45%}
+  /* 窄屏没有列头，用前缀说明这一行是归属地。 */
+  .visit-geo{grid-column:1 / -1;grid-row:3;white-space:normal;overflow-wrap:anywhere}
+  .visit-geo::before{content:'归属地：';color:var(--muted);margin-right:6px}
+  .visit-path{grid-column:1 / -1;grid-row:4;white-space:normal;overflow-wrap:anywhere}
 }
 @media(max-width:600px){
-  /* 窄屏下浏览器信息独占一行，否则会被状态列挤成「Ch…」。 */
+  /* 窄屏下 IP、归属地、浏览器各自独占一行，避免互相挤压。 */
   .visit-record{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
   .visit-record time{grid-column:1;grid-row:1}
   .visit-status{grid-column:2;grid-row:1;justify-self:end}
-  .visit-ip{grid-column:1;grid-row:2}
-  .visit-ua{grid-column:1;grid-row:3;justify-self:start;max-width:none}
-  .visit-path{grid-column:1 / -1;grid-row:4}
+  .visit-ip{grid-column:1 / -1;grid-row:2}
+  .visit-geo{grid-column:1 / -1;grid-row:3}
+  .visit-ua{grid-column:1 / -1;grid-row:4;justify-self:start;max-width:none}
+  .visit-path{grid-column:1 / -1;grid-row:5}
+  #visit-log .share-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #visit-log .share-filters button{width:100%}
 }

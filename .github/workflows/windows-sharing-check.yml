@@ -1,0 +1,39 @@
+name: Windows sharing checks
+
+# Independent validation: no installer upload, tags or Release side effects.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src-tauri/src/**'
+      - 'src-tauri/Cargo.*'
+      - 'scripts/windows-fs-check/**'
+      - '.github/workflows/windows-sharing-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-sharing:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            scripts/windows-fs-check
+      - run: bun install
+      - run: bun run build
+      - name: Test production filesystem in isolation
+        run: cargo test --manifest-path scripts/windows-fs-check/Cargo.toml --locked -- --test-threads=1 --nocapture
+      - name: Test directory browsing and browser share creation through HTTP
+        run: cargo test --manifest-path src-tauri/Cargo.toml windows_sharing_listing_file_range_and_browser_create_receive -- --test-threads=1
+      - name: Test file responses
+        run: cargo test --manifest-path src-tauri/Cargo.toml file_response::tests::get_head_and_range_boundaries -- --test-threads=1
+      - name: Test LAN administrator boundaries
+        run: 'cargo test --manifest-path src-tauri/Cargo.toml web_management_tests::lan:: -- --test-threads=1'

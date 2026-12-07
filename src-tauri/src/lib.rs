@@ -15,6 +15,9 @@ mod credentials;
 mod deployment;
 mod file_response;
 mod files;
+mod geo;
+#[cfg(test)]
+mod geo_tests;
 mod image_preview;
 mod keys;
 mod listing;
@@ -216,13 +219,23 @@ async fn local_service_records_visits_through_the_runtime_router() {
         .unwrap();
     let mut runtime = runtime::Runtime::default();
     runtime.start_with_access(config, access).await.unwrap();
-    // 未认证的普通路径会得到 401，正好落在「错误也要留痕」这一条上。
+    // 公网入口把真实来源放在 X-Forwarded-For；本机直连不带该头，应被识别
+    // 为回环且不入日志。未认证路径返回 401，也落在「错误留痕」这一条上。
+    let client = reqwest::Client::new();
     for _ in 0..2 {
-        let _ = reqwest::get(format!("http://127.0.0.1:{port}/nope")).await;
+        let _ = client
+            .get(format!("http://127.0.0.1:{port}/nope"))
+            .header("x-forwarded-for", "203.0.113.9")
+            .send()
+            .await;
     }
+    let _ = reqwest::get(format!("http://127.0.0.1:{port}/nope")).await;
     let (items, total, _) = runtime.visits.recent(10, None);
-    assert!(total >= 2, "访问日志没有记录任何请求");
-    assert!(items.iter().all(|v| v.ip == "127.0.0.1"));
+    assert!(total >= 2, "访问日志没有记录公网请求");
+    assert!(
+        items.iter().all(|v| v.ip == "203.0.113.9"),
+        "本机 / 内网来源不应写入日志"
+    );
     assert!(items.iter().any(|v| v.status == 401 && v.kind == "auth"));
     assert!(items.iter().all(|v| v.path == "/nope"));
     let _ = runtime.stop().await;
@@ -399,10 +412,11 @@ pub fn run() {
             } else {
                 Config::default()
             };
-            // 访问日志跨本地服务重启保留，绑定到数据目录（文件权限 600）。
+            // 访问日志与归属地缓存跨本地服务重启保留，绑定到数据目录（文件权限 600）。
             let mut local_runtime = runtime::Runtime::default();
             local_runtime.visits =
                 std::sync::Arc::new(visits::VisitLog::at(data.join("visits.jsonl")));
+            local_runtime.geo = std::sync::Arc::new(geo::GeoLookup::at(data.join("geo.json")));
             app.manage(AppState {
                 access: access::AccessStore::load(data.join("access.json")),
                 data: data.clone(),

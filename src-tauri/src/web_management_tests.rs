@@ -3,6 +3,10 @@ use crate::{access::AccessStore, access_auth::AuthScope, web_sessions::WebSessio
 mod compat;
 #[path = "web_management_concurrency_tests.rs"]
 mod concurrency;
+#[path = "web_management_lan_tests.rs"]
+mod lan;
+#[path = "windows_sharing_http_tests.rs"]
+mod windows_sharing;
 use axum::{
     body::Body,
     extract::{ConnectInfo, Request},
@@ -376,7 +380,11 @@ async fn lan_and_query_collision_gate() {
             crate::web_management::dispatch(&c, &access, &auth, &service, &mut r)
                 .await
                 .status(),
-            StatusCode::FORBIDDEN
+            if method == "HEAD" {
+                StatusCode::METHOD_NOT_ALLOWED
+            } else {
+                StatusCode::UNAUTHORIZED
+            }
         );
     }
     for uri in [

@@ -75,9 +75,21 @@ jobs:
         if: matrix.platform == 'windows-latest'
         run: cargo test --manifest-path src-tauri/Cargo.toml platform::windows_process_tests
 
-      - name: Test Windows secure filesystem fail-closed policy
+      - name: Test Windows secure filesystem
         if: matrix.platform == 'windows-latest'
-        run: cargo test --manifest-path src-tauri/Cargo.toml windows_reparse_and_regular_roots_fail_closed -- --test-threads=1
+        run: cargo test --manifest-path scripts/windows-fs-check/Cargo.toml --locked -- --test-threads=1 --nocapture
+
+      - name: Test Windows browser share creation and receiving
+        if: matrix.platform == 'windows-latest'
+        run: cargo test --manifest-path src-tauri/Cargo.toml windows_sharing_listing_file_range_and_browser_create_receive -- --test-threads=1
+
+      - name: Test Windows file responses
+        if: matrix.platform == 'windows-latest'
+        run: cargo test --manifest-path src-tauri/Cargo.toml file_response::tests::get_head_and_range_boundaries -- --test-threads=1
+
+      - name: Test Windows LAN administrator boundaries
+        if: matrix.platform == 'windows-latest'
+        run: 'cargo test --manifest-path src-tauri/Cargo.toml web_management_tests::lan:: -- --test-threads=1'
 
       - name: Package macOS app
         if: matrix.platform == 'macos-latest'

@@ -2,6 +2,14 @@
 
 日期：2026-11-24。状态：已生成开发包，尚未完成正式验收。
 
+## Windows共享端安全读取（2026-12-07，源码完成、原生待验）
+
+Windows目录浏览、文件读取和分享创建接入安全句柄实现，取消普通Windows目录统一Unsupported/501的分支；仍拒绝reparse point和不支持的路径形式。Windows目标生产模块及专项测试`cargo check --tests`通过、无warning；本机Rust180项串行、Bun82项（729断言）、前端类型检查/构建通过。新增真实HTTP回归覆盖目录树/列表、认证、Range/HEAD、Markdown、单文件与密码目录分享创建/接收/撤销，**该回归本轮在macOS执行**。新增独立不发布Windows工作流及Windows专项测试，尚未远端执行或生成安装包。详见[准确范围、命令及限制](docs/windows-secure-sharing-acceptance.md)。历史“Windows缺实现返回501”以本条为准，不等于Windows原生验收完成。
+
+## 局域网创建分享（2026-12-05）
+
+源码已允许真实私网来源的管理员会话管理已启用、允许局域网的目录分享，保留Origin、单次challenge及提交授权检查。Rust串行179项、Bun82项（729断言）、前端类型检查/构建、Rust格式检查通过。Ego TaskSpace2/p1+p2在本机私网地址完成登录、密码及有效期目录创建、单文件创建、接收访问、编辑清密码/永久有效、撤销及接收失效页验证。隔离fixture退出0、完整性true、临时目录删除、端口关闭，空间已finish。未更新安装、未验证另一台设备；详细范围和截图见[局域网验收](docs/lan-share-management-acceptance.md)。
+
 ## 浏览器分享管理 Task5（2026-11-30，部分通过待最终独立审查）
 
 Task1–4已独立通过（含Task4P2）。唯一Ego TaskSpace2/p1+p2、真实生产router随机回环三轮，覆盖管理员fragment登录、三类创建入口、接收者单密码/Markdown图片/HTMLindex及范围、Keep/Set/Clear、搜索筛选撤销删除不删文件、到期disabled、401无POST重放。发现同URL重新登录链接不请求GET，先定向4过1失败，最小reload修复后真实新密码登录回原hash且失败改名未重放。最终Rust138串行、Bun69/612、typecheck/build/check/examples/fmt/diff通过。

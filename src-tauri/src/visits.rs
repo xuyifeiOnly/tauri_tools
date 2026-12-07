@@ -1,5 +1,8 @@
 //! 访问日志：为排查「谁在访问、有没有人在扫」保留最近 30 天的请求记录。
 //!
+//! **只保存公网访问**：本机回环、局域网、链路本地、运营商 NAT、组播/保留段
+//! 一律不落盘，也不查归属地；判定口径与 `geo::is_public` 共用。启动加载历史
+//! 文件时也会把旧版本写入的内网记录清掉，避免日志里混进本机调试流量。
 //! 只记录**页面级**请求与所有错误响应：静态资源会跳过，否则一个端口映射页面
 //! 就能刷出几十条噪音；而 4xx/5xx 恰恰是探测与爆破的主要信号，必须留。
 //! 记录永不阻塞响应：内存里维护窗口，落盘是追加写，裁剪按时间窗批量重写。
@@ -45,6 +48,8 @@ struct Inner {
     /// 因超出上限被丢弃的条数，界面上用来提示「更早的记录已滚动清理」。
     dropped: u64,
     last_prune: u64,
+    /// 加载历史时丢过行（内网 / 过期 / 损坏），需要把文件重写干净。
+    dirty: bool,
 }
 
 pub(crate) fn now() -> u64 {
@@ -54,11 +59,21 @@ pub(crate) fn now() -> u64 {
         .unwrap_or(0)
 }
 
+/// 是否是公网来源：日志与归属地共用 `geo::is_public` 这一套判定，避免
+/// 两处标准不一致（例如一边记了内网、一边拒绝查归属地）。无法解析的
+/// 空值/非法值同样不记录。
+pub(crate) fn is_public_ip(ip: &str) -> bool {
+    ip.parse::<IpAddr>()
+        .is_ok_and(|parsed| crate::geo::is_public(&parsed))
+}
+
 impl Inner {
     fn prune(&mut self, file: Option<&PathBuf>) {
         let cutoff = now().saturating_sub(RETENTION_SECS);
         let before = self.entries.len();
-        self.entries.retain(|v| v.ts >= cutoff);
+        // 顺带清掉历史文件里旧版本写入的内网记录，重写后磁盘上也干净。
+        self.entries
+            .retain(|v| v.ts >= cutoff && is_public_ip(&v.ip));
         let removed = before - self.entries.len();
         while self.entries.len() > MAX_ENTRIES {
             self.entries.pop_front();
@@ -66,7 +81,7 @@ impl Inner {
         }
         if let Some(path) = file {
             // 重写而不是无限追加：窗口外的行连同已滚动的行一起消失。
-            if removed > 0 || self.dropped > 0 {
+            if removed > 0 || self.dropped > 0 || self.dirty {
                 let body = self
                     .entries
                     .iter()
@@ -75,6 +90,7 @@ impl Inner {
                     .join("\n");
                 let _ = std::fs::write(path, body);
                 self.dropped = 0;
+                self.dirty = false;
             }
         }
         self.last_prune = now();
@@ -90,6 +106,7 @@ impl VisitLog {
                 entries: VecDeque::new(),
                 dropped: 0,
                 last_prune: now(),
+                dirty: false,
             }),
         }
     }
@@ -106,10 +123,16 @@ impl VisitLog {
             let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         }
         let mut entries = VecDeque::new();
+        let mut dirty = false;
         if let Ok(body) = std::fs::read_to_string(&path) {
             for line in body.lines().take(MAX_ENTRIES * 2) {
-                if let Ok(v) = serde_json::from_str::<Visit>(line) {
-                    entries.push_back(v);
+                if line.is_empty() {
+                    continue;
+                }
+                match serde_json::from_str::<Visit>(line) {
+                    // 旧版本可能把本机调试流量写进来，加载时一并丢弃。
+                    Ok(v) if is_public_ip(&v.ip) => entries.push_back(v),
+                    _ => dirty = true,
                 }
             }
         }
@@ -119,6 +142,7 @@ impl VisitLog {
                 entries,
                 dropped: 0,
                 last_prune: now(),
+                dirty,
             }),
         };
         let file = log.file.clone();
@@ -129,6 +153,10 @@ impl VisitLog {
     }
 
     pub(crate) fn record(&self, visit: Visit) {
+        // 双保险：中间件已过滤，这里再挡一次，任何调用点都写不进内网记录。
+        if !is_public_ip(&visit.ip) {
+            return;
+        }
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };
@@ -311,10 +339,10 @@ pub(crate) async fn record(
         .is_some_and(|q| q.contains(crate::web_management::QUERY));
     let response = next.run(request).await;
     let status = response.status().as_u16();
-    // 静态资源成功命中就不记；任何错误都留痕。
+    // 静态资源成功命中就不记；任何错误都留痕。本机/局域网请求从不入日志。
     let interesting =
         !own_api && (status >= 400 || (!is_static(&raw_path) && !raw_path.starts_with("/_health")));
-    if interesting && !ip.is_empty() {
+    if interesting && is_public_ip(&ip) {
         log.record(Visit {
             ts: now(),
             ip,

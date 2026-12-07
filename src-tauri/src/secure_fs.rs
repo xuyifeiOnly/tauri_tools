@@ -5,6 +5,10 @@ use std::{
     path::Path,
 };
 
+#[cfg(windows)]
+#[path = "secure_fs_windows.rs"]
+mod windows;
+
 pub struct SecureRoot {
     directory: OpenedResource,
 }
@@ -69,7 +73,14 @@ impl SecureRoot {
         Ok(Self { directory })
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            directory: windows::open_root(path)?,
+        })
+    }
+
+    #[cfg(not(any(unix, windows)))]
     pub fn open(_: &Path) -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -85,6 +96,8 @@ impl SecureRoot {
 impl OpenedResource {
     fn new(file: File, name: String) -> io::Result<Self> {
         let metadata = file.metadata()?;
+        #[cfg(windows)]
+        windows::check_metadata(&metadata)?;
         if !metadata.is_file() && !metadata.is_dir() {
             return Err(denied());
         }
@@ -139,7 +152,12 @@ impl OpenedResource {
         Self::new(file, name.to_string_lossy().into_owned())
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    fn open_component(&self, name: &std::ffi::OsStr, directory: bool) -> io::Result<Self> {
+        windows::open_component(&self.file, name, directory)
+    }
+
+    #[cfg(not(any(unix, windows)))]
     fn open_component(&self, _: &std::ffi::OsStr, _: bool) -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,

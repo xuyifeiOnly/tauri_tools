@@ -150,3 +150,41 @@ fn record_appends_one_line_per_visit() {
     assert_eq!(body.lines().count(), 2);
     assert!(body.contains("/a") && body.contains("/b"));
 }
+
+#[test]
+fn internal_visits_never_reach_the_log() {
+    let log = VisitLog::memory();
+    for ip in [
+        "127.0.0.1",
+        "::1",
+        "192.168.1.23",
+        "10.0.0.7",
+        "169.254.4.4",
+        "100.64.1.1",
+        "",
+        "not-an-ip",
+    ] {
+        log.record(visit_at(now(), ip, "/local", 200));
+    }
+    log.record(visit_at(now(), "8.8.8.8", "/public", 200));
+    let (items, total, _) = log.recent(10, None);
+    assert_eq!(total, 1, "本机 / 局域网 / 非法地址都不能入日志");
+    assert_eq!(items[0].ip, "8.8.8.8");
+}
+
+#[test]
+fn loading_purges_internal_records_written_by_older_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("visits.jsonl");
+    let local = serde_json::to_string(&visit_at(now(), "127.0.0.1", "/local", 200)).unwrap();
+    let lan = serde_json::to_string(&visit_at(now(), "192.168.1.23", "/lan", 200)).unwrap();
+    let public = serde_json::to_string(&visit_at(now(), "9.9.9.9", "/public", 200)).unwrap();
+    std::fs::write(&path, format!("{local}\n{lan}\n{public}\n")).unwrap();
+    let log = VisitLog::at(path.clone());
+    let (items, total, _) = log.recent(10, None);
+    assert_eq!(total, 1, "历史文件里的内网记录必须在加载时丢弃");
+    assert_eq!(items[0].ip, "9.9.9.9");
+    // 裁剪会重写文件，旧的内网行不能继续留在磁盘上。
+    let body = std::fs::read_to_string(&path).unwrap();
+    assert!(!body.contains("127.0.0.1") && !body.contains("192.168.1.23"));
+}

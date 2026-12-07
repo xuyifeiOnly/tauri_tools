@@ -1,0 +1,12 @@
+[package]
+name = "suixiang-windows-fs-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+cap-std = "=4.0.3"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

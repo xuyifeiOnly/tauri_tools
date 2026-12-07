@@ -118,6 +118,8 @@ pub(crate) fn html(body: String, head: bool) -> Response {
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn router(c: Config, instance: String, access: Arc<AccessStore>) -> Router {
     let management = crate::share_management::ShareManagement::new(c.clone(), access.clone());
+    // 不在这里注入 geo/visits：外层 layer 会覆盖内层同类型 Extension，
+    // 桌面运行时与验收 fixture 各自在最外层注入自己的实例。
     router_with_management(c, instance, access, management)
 }
 pub(crate) fn router_with_management(
@@ -272,9 +274,13 @@ async fn deliver_context(
             .await;
         match grant {
             Ok(grant) => {
-                // Basic remains read-only. A real loopback session is the only
-                // source of the renderer capability; share routes never reach it.
-                if !lan && auth.management_session(r.headers()).is_ok() {
+                // Basic stays read-only; only real local/private peers with an
+                // administrator session receive the management capability.
+                if r.extensions()
+                    .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                    .is_some_and(|p| crate::web_management::management_peer(p.0.ip()))
+                    && auth.management_session(r.headers()).is_ok()
+                {
                     r.extensions_mut().insert(ManagementEnabled);
                 }
                 let response = content(&state, r).await;
@@ -309,7 +315,7 @@ struct ManagementEnabled;
 mod management_renderer_tests {
     use super::*;
     #[tokio::test]
-    async fn shell_requires_real_loopback_admin_session_not_basic_or_lan() {
+    async fn shell_requires_local_or_private_admin_session_not_basic() {
         let d = tempfile::tempdir().unwrap();
         let access = AccessStore::load(d.path().join("access.json")).unwrap();
         access
@@ -321,7 +327,8 @@ mod management_renderer_tests {
         let state = Arc::new((Config::default(), "test".into(), access));
         for (peer, basic, expected) in [
             ("127.0.0.1:1", false, true),
-            ("192.168.1.2:1", false, false),
+            ("192.168.1.2:1", false, true),
+            ("8.8.8.8:1", false, false),
             ("127.0.0.1:1", true, false),
         ] {
             let mut builder = Request::builder().uri("/").header("cookie", &cookie);
@@ -386,7 +393,7 @@ async fn content(state: &(Config, String, Arc<AccessStore>), r: Request) -> Resp
         let targets = c
             .mappings
             .iter()
-            .filter(|m| m.enabled)
+            .filter(|m| m.enabled && (!lan || m.allow_lan))
             .map(|m| crate::web_management_page::Target {
                 href: format!("{home}{}/", crate::listing::encoded(&m.route)),
                 mapping_id: m.id.clone(),
@@ -395,6 +402,7 @@ async fn content(state: &(Config, String, Arc<AccessStore>), r: Request) -> Resp
             })
             .collect();
         let links = managed.then(|| crate::web_management_page::ManagementLinks {
+            lan,
             endpoint: crate::web_management::endpoint(c),
             workspace: crate::web_management::workspace_url(c),
             current: None,
@@ -524,6 +532,7 @@ async fn content(state: &(Config, String, Arc<AccessStore>), r: Request) -> Resp
             let title = crumbs.last().unwrap().0.clone();
             let parent = crumbs[crumbs.len() - 2].1.clone();
             let links = managed.then(|| crate::web_management_page::ManagementLinks {
+                lan,
                 endpoint: crate::web_management::endpoint(c),
                 workspace: crate::web_management::workspace_url(c),
                 current: Some(crate::web_management_page::Target {

@@ -25,6 +25,35 @@ var SuixiangManagement = (() => {
     const d = new Date(seconds * 1000), pad = n => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
+  /* 只有公网单播地址才送去查归属地。本机 / 局域网 / 链路本地 / CGNAT / 保留段
+     全部返回 false：访问日志本身只存公网 IP，这里再兜一次底，内网地址绝不外发。 */
+  function isPublic(ip) {
+    if (typeof ip !== 'string' || !ip.trim()) return false;
+    let s = ip.trim().toLowerCase();
+    if (s.startsWith('[')) { const end = s.indexOf(']'); s = end === -1 ? s.slice(1) : s.slice(1, end); }
+    s = s.split('%')[0]; // IPv6 zone id
+    if (s.startsWith('::ffff:')) s = s.slice(7); // IPv4-mapped IPv6
+    if (s.includes(':')) {
+      if (s === '::' || s === '::1') return false;
+      const first = parseInt(s.split(':')[0] || '0', 16);
+      if (!Number.isFinite(first)) return true;
+      return (first & 0xfe00) !== 0xfc00 && (first & 0xffc0) !== 0xfe80;
+    }
+    const p = s.split('.').map(Number);
+    if (p.length !== 4 || p.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+    const [a, b, c] = p;
+    if (a === 0 || a === 127 || a >= 224) return false;
+    if (a === 10 || a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 192 && b === 0 && c === 0) return false; // 192.0.0.0/24 IETF
+    return true;
+  }
+  function geoText(g) {
+    if (!g) return '';
+    return [g.country, g.region, g.city].filter(Boolean).join(' · ');
+  }
   function paginate(items, page, pageSize) {
     const size = [10, 20, 50, 100].includes(pageSize) ? pageSize : 10;
     const pages = Math.max(1, Math.ceil(items.length / size));
@@ -72,6 +101,15 @@ var SuixiangManagement = (() => {
         const r = await request({ method: 'GET', headers });
         return !disposed && rev === revision ? r : null;
       },
+      /* 归属地是独立只读视图：只发公网 IP，后端再次过滤本机/局域网。 */
+      async geo(ips) {
+        const rev = revision;
+        const r = await request({ method: 'GET', headers: {
+          'X-Suixiang-View': 'geo',
+          'X-Suixiang-Ips': ips.join(',')
+        } });
+        return !disposed && rev === revision ? r : null;
+      },
       async mutate(command, input) {
         if (busy || disposed) throw Error('请等待当前操作完成');
         busy = true; const rev = ++revision;
@@ -89,5 +127,5 @@ var SuixiangManagement = (() => {
       get busy() { return busy; }
     };
   }
-  return { expiry, format, displayTime, paginate, status, link, browser, client };
+  return { expiry, format, displayTime, paginate, status, link, browser, isPublic, geoText, client };
 })();

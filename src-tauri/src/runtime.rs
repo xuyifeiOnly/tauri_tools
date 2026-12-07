@@ -43,6 +43,8 @@ pub struct Runtime {
     pub instance: String,
     /// 访问日志，跨 start/stop 保留；默认纯内存，桌面端启动时绑定数据目录。
     pub visits: std::sync::Arc<crate::visits::VisitLog>,
+    /// IP 归属地查询器，同样跨 start/stop 保留缓存；默认纯内存。
+    pub geo: std::sync::Arc<crate::geo::GeoLookup>,
 }
 impl Default for Runtime {
     fn default() -> Self {
@@ -56,6 +58,7 @@ impl Default for Runtime {
             status: Arc::new(Mutex::new(Status::default())),
             instance: uuid::Uuid::new_v4().to_string(),
             visits: std::sync::Arc::new(crate::visits::VisitLog::memory()),
+            geo: std::sync::Arc::new(crate::geo::GeoLookup::memory()),
         }
     }
 }
@@ -118,8 +121,11 @@ impl Runtime {
         let management = crate::share_management::ShareManagement::new(c.clone(), access.clone());
         self.management = Some(management.clone());
         let visits = self.visits.clone();
+        let geo = self.geo.clone();
         let log_config = c.clone();
         let app = crate::files::router_with_management(c, self.instance.clone(), access, management)
+            // 归属地查询器与日志同源注入，只读视图通过 Extension 取用。
+            .layer(axum::Extension(geo.clone()))
             // 日志层放在取消层内、业务层外：能拿到最终状态码，也能识别关闭时的 503。
             .layer(axum::Extension(visits.clone()))
             .layer(axum::middleware::from_fn_with_state(

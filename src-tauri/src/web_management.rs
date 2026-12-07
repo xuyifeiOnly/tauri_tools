@@ -13,7 +13,32 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+
+/// Use the real TCP peer only; forwarded headers cannot grant management access.
+pub(crate) fn management_peer(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => v.is_loopback() || v.is_private(),
+        IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+fn lan_mapping(c: &Config, id: &str) -> bool {
+    c.mappings
+        .iter()
+        .any(|m| m.id == id && m.enabled && m.allow_lan)
+}
+
+fn lan_command(c: &Config, access: &AccessStore, command: &Command) -> bool {
+    match command {
+        Command::Create { mapping_id, .. } => lan_mapping(c, mapping_id),
+        Command::Update { id } | Command::Revoke { id } | Command::Delete { id } => access
+            .snapshot()
+            .shares
+            .iter()
+            .any(|s| s.view.id == *id && lan_mapping(c, &s.view.binding.mapping_id)),
+    }
+}
 
 pub(crate) const QUERY: &str = "__suixiang=management-v1";
 const HEADER: &str = "x-suixiang-management";
@@ -126,18 +151,23 @@ pub(crate) async fn dispatch(
     response
 }
 async fn handle(
-    _c: &Config,
+    c: &Config,
     access: &AccessStore,
     auth: &WebAuth,
     service: &ShareManagement,
     r: &mut Request,
 ) -> Response {
-    if r.extensions()
+    let Some(peer) = r
+        .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .is_none_or(|p| !p.0.ip().is_loopback())
-    {
+        .map(|p| p.0.ip())
+    else {
+        return error(StatusCode::FORBIDDEN);
+    };
+    if !management_peer(peer) {
         return error(StatusCode::FORBIDDEN);
     }
+    let lan = !peer.is_loopback();
     if r.method() != "GET" && r.method() != "POST" {
         return error(StatusCode::METHOD_NOT_ALLOWED);
     }
@@ -169,6 +199,9 @@ async fn handle(
             let Ok(command) = serde_json::from_slice::<Command>(value.as_bytes()) else {
                 return error(StatusCode::BAD_REQUEST);
             };
+            if lan && !lan_command(c, access, &command) {
+                return error(StatusCode::FORBIDDEN);
+            }
             let token = nonce();
             let cookie = nonce();
             let mut pending = auth.management.lock().unwrap();
@@ -201,6 +234,14 @@ async fn handle(
             );
             return response;
         }
+        // LAN administrators manage shared directories, not public access telemetry.
+        if lan
+            && r.headers()
+                .get("x-suixiang-view")
+                .is_some_and(|v| v == "visits" || v == "geo")
+        {
+            return error(StatusCode::FORBIDDEN);
+        }
         // 访问日志是只读视图，和分享列表共用同一套会话与管理协议。
         if r.headers()
             .get("x-suixiang-view")
@@ -229,10 +270,49 @@ async fn handle(
                 }),
             );
         }
-        let list = match service.list() {
+        // IP 归属地：同样是只读视图，共用管理员会话。只把公网 IP 送去查询，
+        // 本机 / 局域网由 geo 模块直接跳过，不统计、不外发。
+        if r.headers()
+            .get("x-suixiang-view")
+            .is_some_and(|v| v == "geo")
+        {
+            let Some(raw) = r
+                .headers()
+                .get("x-suixiang-ips")
+                .and_then(|v| v.to_str().ok())
+            else {
+                return error(StatusCode::BAD_REQUEST);
+            };
+            if raw.len() > 4096 {
+                return error(StatusCode::BAD_REQUEST);
+            }
+            let lookup = r
+                .extensions()
+                .get::<std::sync::Arc<crate::geo::GeoLookup>>()
+                .cloned();
+            let result = match lookup {
+                Some(geo) => geo.resolve(raw).await,
+                None => crate::geo::GeoResult {
+                    entries: Default::default(),
+                    failed: Vec::new(),
+                },
+            };
+            return reply(
+                StatusCode::OK,
+                serde_json::json!({
+                    "geo": result.entries,
+                    "failed": result.failed,
+                    "sources": ["ip.sb", "iplocation.net"],
+                }),
+            );
+        }
+        let mut list = match service.list() {
             Ok(list) => list,
             Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
         };
+        if lan {
+            list.retain(|s| lan_mapping(c, &s.mapping_id));
+        }
         if !grant.is_current(access, crate::access_auth::now()) {
             return error(StatusCode::UNAUTHORIZED);
         }
@@ -266,6 +346,9 @@ async fn handle(
     let Ok(submission) = serde_json::from_slice::<Submission>(&body) else {
         return error(StatusCode::BAD_REQUEST);
     };
+    if lan && !lan_command(c, access, &submission.command) {
+        return error(StatusCode::FORBIDDEN);
+    }
     {
         let mut pending = auth.management.lock().unwrap();
         let Some(p) = pending.get(&submission.challenge) else {
